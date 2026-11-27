@@ -38,6 +38,7 @@ from official_research import official_links, link_answer
 from legal_research_engine import research_for_chat, ResearchBundle, source_note
 from legal_sources_probe import probe_case
 from web_search import SEARCH_MODES, wants_web, search_web, saved_web_sources
+from cloudflare_search_diagnostic import run_cloudflare_search_test
 
 st.set_page_config(page_title="ALBA 2.0", page_icon="⚖️", layout="wide")
 # All ALBA 2.0 UI elements use a single minimal workspace theme.
@@ -967,6 +968,19 @@ def _chat_composer_controls() -> None:
         icon=":material/tune:",
         help="Choose jurisdictions and the answer style for future responses",
     ):
+        # Disabled by default for anonymous public visitors to avoid billable abuse.
+        if _verified_owner() or _secret("CLOUDFLARE_WEB_SEARCH_TEST_ENABLED").lower() == "true":
+            st.caption("Cloudflare Ceramic test: one fixed public search; may use AI Gateway credits.")
+            if st.button("Test Cloudflare Web Search", key="alba_cf_web_test",
+                         disabled=not (account and api_key) or bool(st.session_state.get("alba_cf_web_test_result"))):
+                with st.spinner("Testing Ceramic through Cloudflare..."):
+                    st.session_state["alba_cf_web_test_result"] = run_cloudflare_search_test(account, api_key)
+            diagnostic = st.session_state.get("alba_cf_web_test_result")
+            if diagnostic:
+                (st.success if diagnostic["ok"] else st.warning)(diagnostic["message"])
+                for item in diagnostic["results"]:
+                    st.link_button(item["title"], item["url"], use_container_width=True)
+                    st.caption(item["description"])
         st.multiselect(
             "Jurisdictions", options=list(SUPPORTED_JURISDICTIONS),
             default=["European Union"],
