@@ -165,32 +165,17 @@ if not persistent:
     # Successful saves are silent; storage failures remain visible below.
     if st.session_state.get("alba_browser_error"):
         st.warning(st.session_state["alba_browser_error"])
-    if st.session_state.get("alba_browser_confirm_pending"):
-        if st.session_state.get("alba_browser_available") and not browser_saved:
-            st.caption("Saving your question in this browser…")
-            if st.button(
-                "Continue without confirmed saving",
-                key="alba_skip_draft_save",
-            ):
-                st.session_state["alba_browser_confirm_pending"] = False
-            else:
-                # Do not send a newly submitted prompt to Cloudflare until
-                # localStorage has acknowledged the exact pending revision.
-                st.stop()
-        else:
-            st.session_state["alba_browser_confirm_pending"] = False
-    if st.session_state.get("alba_browser_confirm_exchange"):
-        if st.session_state.get("alba_browser_available") and not browser_saved:
-            st.caption("Saving the conversation in this browser…")
-            if st.button(
-                "Continue without confirmed conversation saving",
-                key="alba_skip_exchange_save",
-            ):
-                st.session_state["alba_browser_confirm_exchange"] = False
-            else:
-                st.stop()
-        else:
-            st.session_state["alba_browser_confirm_exchange"] = False
+    # Browser acknowledgement is best-effort durability, not a condition
+    # for continuing an in-memory conversation. Component callbacks can be
+    # delayed or lost in real browsers. Never stop the chat waiting for them.
+    if browser_saved:
+        st.session_state["alba_browser_confirm_pending"] = False
+        st.session_state["alba_browser_confirm_exchange"] = False
+    elif st.session_state.get("alba_browser_available") and (
+        st.session_state.get("alba_browser_confirm_pending")
+        or st.session_state.get("alba_browser_confirm_exchange")
+    ):
+        st.caption("Browser history sync pending. You can continue this chat; export a backup before leaving if saving is not confirmed.")
 
 
 # Never imply that sign-in alone provides cloud persistence. The account
@@ -1055,11 +1040,10 @@ if prompt:
     if not persistent and not scan_text_fields(
         st.session_state["alba_pending_chat_text"], public_legal=True
     ).blocked:
-        # Stage the question, rerun, and wait for the browser to verify
-        # its save before making the (potentially long) AI request.
-        st.session_state["alba_chat_submit_staged"] = True
+        # Retain the draft in session state immediately. On the next rerun
+        # the browser snapshot syncs; no extra submit/rerun handshake is
+        # required for the native chat input to reach the model.
         st.session_state["alba_browser_confirm_pending"] = True
-        st.rerun()
 
 pending = st.session_state.get("alba_pending_chat_text")
 error = st.session_state.get("alba_pending_chat_error")

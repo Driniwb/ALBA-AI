@@ -232,6 +232,41 @@ class ChatWorkspaceUITests(unittest.TestCase):
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(len(app.chat_message), 4)
 
+    def test_chat_continues_when_browser_acknowledgement_never_arrives(self):
+        class Reply:
+            status_code = 200
+            def json(self):
+                return {"success": True, "result": {
+                    "response": "Synthetic public response."
+                }}
+
+        app = AppTest.from_file(
+            str(ROOT / "pages" / "5_Chat_Workspace.py"), default_timeout=25
+        )
+        app.secrets["CLOUDFLARE_ACCOUNT_ID"] = "SYNTHETIC_ACCOUNT"
+        app.secrets["CLOUDFLARE_API_TOKEN"] = "SYNTHETIC_TOKEN"
+        calls = []
+
+        def mock_post(url, **kwargs):
+            calls.append(kwargs["json"]["messages"])
+            return Reply()
+
+        with patch("guest_browser_storage.save_browser_history", return_value=False), patch(
+            "chat_backend.requests.post", side_effect=mock_post
+        ):
+            app.run()
+            app.chat_input[0].set_value("Explain a public legal rule.").run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertEqual(len(app.chat_message), 2)
+            app.chat_input[0].set_value("Continue the explanation.").run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertEqual(len(app.chat_message), 4)
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(any(
+                m["content"] == "Explain a public legal rule." for m in calls[1]
+            ))
+            self.assertEqual(calls[1][-1]["content"], "Continue the explanation.")
+
     def test_new_chat_has_no_implicit_history_from_previous_chat(self):
         class Reply:
             status_code = 200
