@@ -37,6 +37,7 @@ from alba_followups import follow_up_questions
 from official_research import official_links, link_answer
 from legal_research_engine import research_for_chat, ResearchBundle, source_note
 from legal_sources_probe import probe_case
+from web_search import SEARCH_MODES, wants_web, search_web, saved_web_sources
 
 st.set_page_config(page_title="ALBA 2.0", page_icon="⚖️", layout="wide")
 # All ALBA 2.0 UI elements use a single minimal workspace theme.
@@ -759,7 +760,14 @@ if show_sources:
             else:
                 st.caption("No response to cite yet.")
                 relevant_messages = messages
-            source_tab, document_tab = st.tabs(["Official sources", "Documents"])
+            source_tab, web_tab, document_tab = st.tabs(["Official sources", "Web sources", "Documents"])
+            with web_tab:
+                st.caption("Tavily search excerpts; not full-page or legal-status verification.")
+                web_refs = saved_web_sources(relevant_messages)
+                for item in web_refs:
+                    st.link_button(item["label"], item["url"], use_container_width=True)
+                if not web_refs:
+                    st.caption("No web search sources saved for this response.")
             with source_tab:
                 st.caption(
                     "Separates official pages read by ALBA from navigational "
@@ -943,6 +951,14 @@ _JURISDICTION_FLAGS = {
 
 
 def _chat_composer_controls() -> None:
+    st.selectbox(
+        "Search", options=list(SEARCH_MODES), key="alba_search_mode",
+        help="Legal research uses existing official connectors. Web search and Auto may send a short public question to Tavily. Normal chat disables online retrieval.",
+    )
+    if st.session_state.get("alba_search_mode") in ("Web search", "Auto"):
+        st.caption("Public search questions only: Tavily receives the current short query, never attachments or full chat history.")
+        if not _secret("TAVILY_API_KEY"):
+            st.caption("Web search needs TAVILY_API_KEY in Streamlit Secrets.")
     # A single compact preference menu replaces three separate toolbar cards.
     selected = st.session_state.get("alba_jurisdictions", ["European Union"])
     current_country = _JURISDICTION_FLAGS.get(selected[0], "🌐") if selected else "🌐"
@@ -1093,7 +1109,10 @@ if (prompt or retry or staged_submission) and pending:
                         "alba_jurisdictions", ["European Union"],
                     )
                     bundle = ResearchBundle()
-                    if link_answer(pending, messages) is None:
+                    search_mode = st.session_state.get("alba_search_mode", "Legal research")
+                    web_requested = wants_web(search_mode, pending)
+                    web = search_web(pending, api_key=_secret("TAVILY_API_KEY")) if web_requested else None
+                    if search_mode != "Normal chat" and (web_requested or link_answer(pending, messages) is None):
                         bundle = research_for_chat(
                             pending, messages, jurisdictions,
                         )
@@ -1111,6 +1130,8 @@ if (prompt or retry or staged_submission) and pending:
                         answer_style=st.session_state.get("alba_answer_style", "Lawyer"),
                         jurisdictions=jurisdictions,
                         research_evidence=research_evidence[:9000],
+                        web_evidence=web.evidence() if web else "",
+                        web_attempted=web_requested,
                     )
                     trace = source_note(bundle)
                     if not trace and bundle.sources:
@@ -1128,7 +1149,11 @@ if (prompt or retry or staged_submission) and pending:
                                 "\nRetrieval limitation: "
                                 + "; ".join(bundle.warnings[:2])[:300]
                             )
-                    if trace and len(reply) + len(trace) <= 8500:
+                    if web:
+                        trace += web.trace()
+                    if trace:
+                        if len(reply) + len(trace) > 8500:
+                            reply = reply[:max(0, 8470 - len(trace))].rstrip() + "\n[Response shortened]"
                         reply += trace
         except ValueError as exc:
             # Preserve the exact question and rerender the Retry controls.
