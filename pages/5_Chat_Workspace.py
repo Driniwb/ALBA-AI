@@ -38,6 +38,7 @@ from official_research import official_links, link_answer
 from legal_research_engine import research_for_chat, ResearchBundle, source_note
 from legal_sources_probe import probe_case
 from web_search import SEARCH_MODES, wants_web, search_web, saved_web_sources, choose_provider, WebSearch
+from legal_answer_guard import legal_evidence_gap, explicit_reference
 
 st.set_page_config(page_title="ALBA 2.0", page_icon="⚖️", layout="wide")
 # All ALBA 2.0 UI elements use a single minimal workspace theme.
@@ -938,11 +939,13 @@ _JURISDICTION_FLAGS = {
 def _chat_composer_controls() -> None:
     # Keep unconfigured external search out of the normal chat surface.
     if _secret("EXA_API_KEY") or _secret("PARALLEL_API_KEY"):
+        # Use a new preference key once to move older default-only sessions
+        # onto Auto, while keeping subsequent explicit user selections.
         st.selectbox(
-            "Search", options=list(SEARCH_MODES), key="alba_search_mode",
+            "Search", options=list(SEARCH_MODES), key="alba_search_mode_v2",
             help="Legal research uses existing official connectors. Web search and Auto may send a short public question to Exa or Parallel. Normal chat disables online retrieval.",
         )
-        if st.session_state.get("alba_search_mode") in ("Web search", "Auto"):
+        if st.session_state.get("alba_search_mode_v2") in ("Web search", "Auto"):
             st.selectbox(
                 "Web provider", options=["Automatic"] + [
                     name for name, key in (("Exa", "EXA_API_KEY"), ("Parallel", "PARALLEL_API_KEY"))
@@ -952,7 +955,7 @@ def _chat_composer_controls() -> None:
             )
             st.caption("Public questions only. Search uses account credits; no automatic retries or paid fallback. No attachments or full chat history are sent.")
     else:
-        st.session_state.pop("alba_search_mode", None)
+        st.session_state.pop("alba_search_mode_v2", None)
     # A single compact preference menu replaces three separate toolbar cards.
     selected = st.session_state.get("alba_jurisdictions", ["European Union"])
     current_country = _JURISDICTION_FLAGS.get(selected[0], "🌐") if selected else "🌐"
@@ -1102,8 +1105,11 @@ if (prompt or retry or staged_submission) and pending:
                         "alba_jurisdictions", ["European Union"],
                     )
                     bundle = ResearchBundle()
-                    search_mode = st.session_state.get("alba_search_mode", "Legal research")
+                    search_mode = st.session_state.get("alba_search_mode_v2", "Legal research")
                     web_requested = wants_web(search_mode, pending)
+                    # Auto must also catch explicit act identifiers, including CELEX.
+                    if search_mode == "Auto" and explicit_reference(pending, messages):
+                        web_requested = True
                     web = None
                     if web_requested:
                         exa_key = _secret("EXA_API_KEY")
@@ -1133,7 +1139,10 @@ if (prompt or retry or staged_submission) and pending:
                             "official entry-point links, with a limitation note. "
                             + " ".join(bundle.warnings[:2])[:300]
                         )
-                    reply = generate_chat_reply(
+                    gap = None
+                    if link_answer(pending, messages) is None:
+                        gap = legal_evidence_gap(pending, messages, bundle, web)
+                    reply = gap or generate_chat_reply(
                         mode=mode, history=messages, user_text=pending,
                         account_id=account, api_token=api_key,
                         answer_style=st.session_state.get("alba_answer_style", "Lawyer"),
@@ -1160,6 +1169,8 @@ if (prompt or retry or staged_submission) and pending:
                             )
                     if web:
                         trace += web.trace()
+                    elif explicit_reference(pending, messages):
+                        trace += "\n\n**Web search:** not used (selected mode: " + search_mode + ")."
                     if trace:
                         if len(reply) + len(trace) > 8500:
                             reply = reply[:max(0, 8470 - len(trace))].rstrip() + "\n[Response shortened]"

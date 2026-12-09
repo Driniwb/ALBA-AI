@@ -10,14 +10,15 @@ from urllib.parse import urlsplit
 import requests
 from privacy_guard import scan_text_fields
 
-SEARCH_MODES = ("Legal research", "Web search", "Auto", "Normal chat")
+SEARCH_MODES = ("Auto", "Web search", "Legal research", "Normal chat")
 TRACE_HEADING = "**Web search sources (excerpts; not legal-status verification)**"
 LEGACY_HEADING = "**Web search sources (Tavily excerpts; not legal-status verification)**"
 PROVIDERS = ("Exa", "Parallel")
 AUTO = re.compile(
     r"(?i)\b(?:search|look up|find|latest|current|today|recent|online|web|"
     r"k[eë]rko\w*|gjej\w*|aktual\w*|sot|internet|praktik\w*|"
-    r"krahas\w*|transpozim\w*|jurisprudenc\w*|raport\w*)\b"
+    r"krahas\w*|transpozim\w*|transpoz\w*|jurisprudenc\w*|raport\w*|"
+    r"identifiko\w*|p[eë]rafr\w*|direktiv\w*|directive|regulation|rregullor\w*|ligj\w*|law|vkm|burim\w*)\b"
 )
 MAX_QUERY = 400
 MAX_RESULTS = 5
@@ -45,7 +46,7 @@ class WebSearch:
 
     def trace(self) -> str:
         if not self.sources:
-            return ("\n\n**Web search limitation:** " + self.limitation
+            return ("\n\n**Web search limitation (" + (self.provider or "not selected") + "):** " + self.limitation
                     if self.limitation else "")
         return (
             "\n\n---\n" + TRACE_HEADING
@@ -102,7 +103,7 @@ def parallel_query(question: str) -> str:
             "më", "me", "për", "per", "në", "ne", "dhe", "të", "te", "cilat"}
     words = question.split()
     selected = [w for w in words if w.strip("?,.!:;").casefold() not in stop]
-    return " ".join((selected or words)[:24])[:240]
+    return " ".join((selected or words)[:24])[:200]
 
 
 def search_web(question: str, *, api_key: str, provider: str = "Exa", post=None) -> WebSearch:
