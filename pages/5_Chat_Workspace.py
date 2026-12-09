@@ -37,7 +37,7 @@ from alba_followups import follow_up_questions
 from official_research import official_links, link_answer
 from legal_research_engine import research_for_chat, ResearchBundle, source_note
 from legal_sources_probe import probe_case
-from web_search import SEARCH_MODES, wants_web, search_web, saved_web_sources
+from web_search import SEARCH_MODES, wants_web, search_web, saved_web_sources, choose_provider, WebSearch
 
 st.set_page_config(page_title="ALBA 2.0", page_icon="⚖️", layout="wide")
 # All ALBA 2.0 UI elements use a single minimal workspace theme.
@@ -747,7 +747,7 @@ if show_sources:
                 relevant_messages = messages
             source_tab, web_tab, document_tab = st.tabs(["Official sources", "Web sources", "Documents"])
             with web_tab:
-                st.caption("Tavily search excerpts; not full-page or legal-status verification.")
+                st.caption("Web search excerpts; not full-page or legal-status verification.")
                 web_refs = saved_web_sources(relevant_messages)
                 for item in web_refs:
                     st.link_button(item["label"], item["url"], use_container_width=True)
@@ -937,13 +937,20 @@ _JURISDICTION_FLAGS = {
 
 def _chat_composer_controls() -> None:
     # Keep unconfigured external search out of the normal chat surface.
-    if _secret("TAVILY_API_KEY"):
+    if _secret("EXA_API_KEY") or _secret("PARALLEL_API_KEY"):
         st.selectbox(
             "Search", options=list(SEARCH_MODES), key="alba_search_mode",
-            help="Legal research uses existing official connectors. Web search and Auto may send a short public question to Tavily. Normal chat disables online retrieval.",
+            help="Legal research uses existing official connectors. Web search and Auto may send a short public question to Exa or Parallel. Normal chat disables online retrieval.",
         )
         if st.session_state.get("alba_search_mode") in ("Web search", "Auto"):
-            st.caption("Public search questions only: Tavily receives the current short query, never attachments or full chat history.")
+            st.selectbox(
+                "Web provider", options=["Automatic"] + [
+                    name for name, key in (("Exa", "EXA_API_KEY"), ("Parallel", "PARALLEL_API_KEY"))
+                    if _secret(key)
+                ], key="alba_web_provider",
+                help="Automatic prefers Exa, using Parallel for comparative research. One provider per request.",
+            )
+            st.caption("Public questions only. Search uses account credits; no automatic retries or paid fallback. No attachments or full chat history are sent.")
     else:
         st.session_state.pop("alba_search_mode", None)
     # A single compact preference menu replaces three separate toolbar cards.
@@ -1097,7 +1104,23 @@ if (prompt or retry or staged_submission) and pending:
                     bundle = ResearchBundle()
                     search_mode = st.session_state.get("alba_search_mode", "Legal research")
                     web_requested = wants_web(search_mode, pending)
-                    web = search_web(pending, api_key=_secret("TAVILY_API_KEY")) if web_requested else None
+                    web = None
+                    if web_requested:
+                        exa_key = _secret("EXA_API_KEY")
+                        parallel_key = _secret("PARALLEL_API_KEY")
+                        provider = choose_provider(
+                            st.session_state.get("alba_web_provider", "Automatic"), pending,
+                            exa_key=exa_key, parallel_key=parallel_key,
+                        )
+                        # Conservative per-session cap; provider billing caps are
+                        # still necessary for a public-facing deployment.
+                        used = st.session_state.get("alba_web_search_count", 0)
+                        if used >= 20:
+                            web = WebSearch(provider=provider, limitation="Session search limit reached (20).")
+                        else:
+                            st.session_state["alba_web_search_count"] = used + 1
+                            web = search_web(pending, provider=provider,
+                                             api_key=exa_key if provider == "Exa" else parallel_key)
                     if search_mode != "Normal chat" and (web_requested or link_answer(pending, messages) is None):
                         bundle = research_for_chat(
                             pending, messages, jurisdictions,

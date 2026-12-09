@@ -1,0 +1,3 @@
+# ALBA web search
+
+Configure EXA_API_KEY and PARALLEL_API_KEY in Streamlit Secrets. No Tavily request is made. Web search/Auto are opt-in. Exa lite and Parallel fast return up to five excerpts. Automatic routing uses Parallel for comparative keywords and Exa otherwise. A failed request never triggers another provider. Session limit: 20 attempts; this is not an account-wide spending limit. Set provider-side billing caps and disable auto-recharge where possible before public use. Only short public questions are eligible; attachments and chat history are not sent. Existing official retrieval is retained. Search excerpts do not establish legal status. Run mocked unit tests and then verify both providers in Streamlit. Old Tavily source traces remain readable.
