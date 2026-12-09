@@ -495,6 +495,8 @@ def generate_chat_reply(
     research_evidence: str = "",
     web_evidence: str = "",
     web_attempted: bool = False,
+    audit_instructions: str = "",
+    allow_model_fallback: bool = True,
 ) -> str:
     """One user action, with one optional fallback for model outages only.
 
@@ -512,6 +514,8 @@ def generate_chat_reply(
         research_evidence=research_evidence, web_evidence=web_evidence,
         web_attempted=web_attempted,
     )
+    if audit_instructions:
+        messages[0]["content"] += audit_instructions
     # Simple greetings are conversational, not an unsolicited product guide.
     # No outside request is needed for these short, deterministic replies.
     greeting = user_text.strip().casefold()
@@ -545,6 +549,8 @@ def generate_chat_reply(
             account_id=account_id, api_token=api_token, post=post,
         )
     except ModelUnavailable:
+        if not allow_model_fallback:
+            raise ValueError("The primary generation model is unavailable. Independent fact-checking requires a different reviewer; try again later.")
         try:
             return _request_cloudflare_chat(
                 model=FALLBACK_MODEL, messages=messages,

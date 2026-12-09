@@ -39,6 +39,8 @@ from legal_research_engine import research_for_chat, ResearchBundle, source_note
 from legal_sources_probe import probe_case
 from web_search import SEARCH_MODES, wants_web, search_web, saved_web_sources, choose_provider, WebSearch
 from legal_answer_guard import research_evidence_gap, explicit_reference
+from fact_verification import (catalog_for_turn, source_instructions, audit_answer,
+                               answer_has_specific_claims, withheld_message, audit_note, Audit)
 
 st.set_page_config(page_title="ALBA 2.0", page_icon="⚖️", layout="wide")
 # All ALBA 2.0 UI elements use a single minimal workspace theme.
@@ -553,7 +555,7 @@ with header_left:
     # Public deployment fingerprint and presence-only configuration checks.
     # Never display or log API keys or infer that configured keys are valid.
     st.caption(
-        "Build: 2026-12-09 • R4 | Exa: "
+        "Build: 2026-12-09 • R5 | Exa: "
         + ("configured" if _secret("EXA_API_KEY") else "not configured")
         + " | Parallel: "
         + ("configured" if _secret("PARALLEL_API_KEY") else "not configured")
@@ -1147,20 +1149,41 @@ if (prompt or retry or staged_submission) and pending:
                             "official entry-point links, with a limitation note. "
                             + " ".join(bundle.warnings[:2])[:300]
                         )
-                    gap = None
-                    if link_answer(pending, messages) is None:
-                        gap = research_evidence_gap(
-                            pending, messages, bundle, web, web_requested=web_requested,
-                        )
-                    reply = gap or generate_chat_reply(
-                        mode=mode, history=messages, user_text=pending,
-                        account_id=account, api_token=api_key,
-                        answer_style=st.session_state.get("alba_answer_style", "Lawyer"),
-                        jurisdictions=jurisdictions,
-                        research_evidence=research_evidence[:9000],
-                        web_evidence=web.evidence() if web else "",
-                        web_attempted=web_requested,
+                    # Static navigation-only replies do not claim retrieval.
+                    navigation = link_answer(pending, messages) if not web_requested else None
+                    gap = None if navigation else research_evidence_gap(
+                        pending, messages, bundle, web, web_requested=web_requested,
                     )
+                    catalog = catalog_for_turn(pending, bundle, web)
+                    verification_trace = ""
+                    reply = navigation or gap
+                    if reply is None:
+                        candidate = generate_chat_reply(
+                            mode=mode, history=messages, user_text=pending,
+                            account_id=account, api_token=api_key,
+                            answer_style=st.session_state.get("alba_answer_style", "Lawyer"),
+                            jurisdictions=jurisdictions,
+                            research_evidence=research_evidence[:9000],
+                            web_evidence=web.evidence() if web else "",
+                            web_attempted=web_requested,
+                            audit_instructions=source_instructions(catalog),
+                            allow_model_fallback=not bool(catalog),
+                        )
+                        # A separate reviewer only sees the candidate, current
+                        # public question and evidence. Never show/save a failed draft.
+                        if catalog:
+                            audit = audit_answer(pending, candidate, catalog,
+                                                 account_id=account, api_token=api_key)
+                            reply = candidate if audit.approved else withheld_message(pending, audit.reason)
+                            verification_trace = audit_note(audit, catalog)
+                        elif answer_has_specific_claims(candidate):
+                            audit = Audit(False, "no_evidence")
+                            reply = withheld_message(pending, audit.reason)
+                            verification_trace = audit_note(audit, catalog)
+                        else:
+                            reply = candidate
+                    elif gap:
+                        verification_trace = "\n\n**Fact-check:** no adequate evidence; substantive answer not generated."
                     trace = source_note(bundle)
                     if not trace and bundle.sources:
                         refs = [
@@ -1181,9 +1204,13 @@ if (prompt or retry or staged_submission) and pending:
                         trace += web.trace()
                     elif explicit_reference(pending, messages):
                         trace += "\n\n**Web search:** not used (selected mode: " + search_mode + ")."
+                    trace = verification_trace + trace
                     if trace:
                         if len(reply) + len(trace) > 8500:
-                            reply = reply[:max(0, 8470 - len(trace))].rstrip() + "\n[Response shortened]"
+                            # Do not truncate a reviewed answer mid-claim and
+                            # then label the changed answer as checked.
+                            reply = withheld_message(pending, "candidate_limit")
+                            trace = "\n\n**Fact-check:** answer withheld; combined response/source trace exceeds storage limit."
                         reply += trace
         except ValueError as exc:
             # Preserve the exact question and rerender the Retry controls.
