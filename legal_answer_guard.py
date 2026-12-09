@@ -44,12 +44,13 @@ def legal_evidence_gap(question, history, bundle, web):
     current legal status, or completeness. A link alone is not evidence.
     Supplied attachments follow the separate document workflow.
     """
-    if "[PUBLIC DOCUMENT EXCERPT:" in question:
-        return None
-    reference = explicit_reference(question, history)
+    user_question, separator, attachment = question.partition("[PUBLIC DOCUMENT EXCERPT:")
+    reference = explicit_reference(user_question, history)
     if not reference:
         return None
     patterns = _identity_patterns(reference)
+    if separator and _matches(attachment, patterns) and len(attachment.strip()) >= 80:
+        return None
     for source in bundle.sources:
         if source.status == "retrieved_text" and _matches(unquote(source.url + " " + source.label), patterns) and bundle.evidence.strip():
             return None
@@ -75,3 +76,55 @@ def legal_evidence_gap(question, history, bundle, web):
             "I will not infer its subject, national measures or legal gaps without evidence. "
             "Try another search provider or supply the official text. Navigational links "
             "are not verification of the act's content.")
+
+
+# High-risk factual research, even if the user has not named an act number.
+# This intentionally does not classify every conceptual or drafting request
+# as requiring web access. Heuristics reduce risk, not guarantee truth.
+_SOURCE_DEPENDENT = re.compile(
+    r"(?i)\b(?:latest|current(?:ly)?|as of today|in force|up to date|"
+    r"aktualisht|aktual(?:e|i)|sot|n[eë]\s+fuqi|m[eë]\s+t[eë]\s+fundit|"
+    r"statistik\w*|statistics|caseload|jurisprudenc\w*|case law|"
+    r"transpoz\w*|transpos\w*|p[eë]rafr\w*|"
+    r"implementing measures|masat komb[eë]tare|"
+    r"identifiko\s+(?:legjislacion\w*|aktet|ligjet|institucionet)|"
+    r"(?:gjej|k[eë]rko|verifiko)\s+(?:legjislacion\w*|ligj\w*|burim\w*|"
+    r"raport\w*|vendim\w*|statistik\w*)|"
+    r"(?:find|identify|verify)\s+(?:the\s+)?(?:legislation|law|sources|"
+    r"statistics|reports|case law)|"
+    r"(?:praktik\w*|practices)\s+(?:e\s+)?(?:vendeve|shteteve|member states))\b"
+)
+_DRAFT = re.compile(
+    r"(?i)^\s*(?:hart[oó]\w*|p[eë]rgatit|shkruaj|redakto|p[eë]rkthe|"
+    r"draft|write|translate|rewrite|edit)\b"
+)
+
+def research_evidence_gap(question, history, bundle, web, *, web_requested=False):
+    """Fail closed for explicit source-dependent requests with no actual evidence.
+
+    Legal identity is checked first. Warnings, generated links, prior model
+    replies and unsuccessful HTTP requests cannot satisfy the evidence gate.
+    A public supplied excerpt is evidence only for what it actually contains.
+    """
+    legal_gap = legal_evidence_gap(question, history, bundle, web)
+    if legal_gap:
+        return legal_gap
+    user_question, sep, attachment = question.partition("[PUBLIC DOCUMENT EXCERPT:")
+    if sep and len(attachment.strip()) >= 80:
+        return None
+    factual = bool(_SOURCE_DEPENDENT.search(user_question))
+    if not factual and not web_requested:
+        return None
+    if _DRAFT.search(user_question) and not factual:
+        return None
+    if bundle.was_retrieved() and bundle.evidence.strip():
+        return None
+    if web and web.sources:
+        return None
+    if _SQ.search(user_question) or re.search(r"(?i)\b(?:aktualisht|statistika|kërko|kerko|sot|sa|cilat|raporti)\b", user_question):
+        return ("Nuk disponoj burime të mjaftueshme për të verifikuar informacionin e kërkuar. "
+                "Nuk do të paraqes hamendësime si fakte. "
+                "Mund të analizoj një dokument publik që ngarkon ose të vazhdoj "
+                "kërkimin kur të jetë i disponueshëm një burim i përshtatshëm.")
+    return ("I do not have sufficient source evidence to verify the requested information. "
+            "I will not present guesses as facts. Supply a public document or try another available search provider.")

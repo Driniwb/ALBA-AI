@@ -38,7 +38,7 @@ from official_research import official_links, link_answer
 from legal_research_engine import research_for_chat, ResearchBundle, source_note
 from legal_sources_probe import probe_case
 from web_search import SEARCH_MODES, wants_web, search_web, saved_web_sources, choose_provider, WebSearch
-from legal_answer_guard import legal_evidence_gap, explicit_reference
+from legal_answer_guard import research_evidence_gap, explicit_reference
 
 st.set_page_config(page_title="ALBA 2.0", page_icon="⚖️", layout="wide")
 # All ALBA 2.0 UI elements use a single minimal workspace theme.
@@ -553,7 +553,7 @@ with header_left:
     # Public deployment fingerprint and presence-only configuration checks.
     # Never display or log API keys or infer that configured keys are valid.
     st.caption(
-        "Build: 2026-12-09 • R3 | Exa: "
+        "Build: 2026-12-09 • R4 | Exa: "
         + ("configured" if _secret("EXA_API_KEY") else "not configured")
         + " | Parallel: "
         + ("configured" if _secret("PARALLEL_API_KEY") else "not configured")
@@ -1149,7 +1149,9 @@ if (prompt or retry or staged_submission) and pending:
                         )
                     gap = None
                     if link_answer(pending, messages) is None:
-                        gap = legal_evidence_gap(pending, messages, bundle, web)
+                        gap = research_evidence_gap(
+                            pending, messages, bundle, web, web_requested=web_requested,
+                        )
                     reply = gap or generate_chat_reply(
                         mode=mode, history=messages, user_text=pending,
                         account_id=account, api_token=api_key,

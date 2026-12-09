@@ -1,5 +1,5 @@
 import unittest
-from legal_answer_guard import legal_evidence_gap
+from legal_answer_guard import legal_evidence_gap, research_evidence_gap
 from legal_research_engine import ResearchBundle, ResearchSource
 from web_search import WebSearch, WebSource, wants_web, SEARCH_MODES
 
@@ -34,3 +34,32 @@ class LegalAnswerGuardTests(unittest.TestCase):
     def test_auto_legal_search(self):
         self.assertEqual(SEARCH_MODES[0], "Auto")
         self.assertTrue(wants_web("Auto", Q))
+
+
+class ReliabilityPolicyTests(unittest.TestCase):
+    def test_failed_current_research(self):
+        for question in (
+            "Gjej statistikat aktuale të aksidenteve.",
+            "Identify the latest public report.",
+            "Identifiko legjislacionin shqiptar për tarifimin.",
+            "Find case law on road charges.",
+        ):
+            self.assertIsNotNone(research_evidence_gap(question, [], ResearchBundle(), None))
+
+    def test_failed_web_request(self):
+        self.assertIsNotNone(research_evidence_gap("Find this report", [], ResearchBundle(),
+            WebSearch(limitation="HTTP 429"), web_requested=True))
+
+    def test_general_concept_and_drafting(self):
+        for question in ("Explain legal hierarchy.", "Draft a model authorisation clause.",
+                         "Shpjego dallimin mes autorizimit dhe licencimit."):
+            self.assertIsNone(research_evidence_gap(question, [], ResearchBundle(), None))
+
+    def test_document_must_identify_named_act(self):
+        question = Q + "\n\n[PUBLIC DOCUMENT EXCERPT: report.pdf]\n" + "Unrelated content. " * 10
+        self.assertIsNotNone(legal_evidence_gap(question, [], ResearchBundle(), None))
+
+    def test_document_with_named_act(self):
+        question = Q + "\n\n[PUBLIC DOCUMENT EXCERPT: directive.pdf]\n" + (
+            "Directive (EU) 2019/520 on interoperability of electronic road toll systems. " * 2)
+        self.assertIsNone(legal_evidence_gap(question, [], ResearchBundle(), None))
