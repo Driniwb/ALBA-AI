@@ -30,8 +30,8 @@ class ChatWorkspaceUITests(unittest.TestCase):
         source = (ROOT / "pages" / "5_Chat_Workspace.py").read_text(
             encoding="utf-8"
         )
-        self.assertIn('with st.popover(\n        "Preferences · " + current_country', source)
-        self.assertIn('file_type=["docx", "xlsx", "pdf", "pptx"]', source)
+        self.assertIn('with st.popover("＋", help="Attach a document or change preferences"):', source)
+        self.assertIn('type=["docx", "xlsx", "pdf", "pptx"]', source)
         self.assertIn('key="alba_answer_style"', source)
         self.assertNotIn('with st.expander("Attach a public document (optional)")', source)
 
@@ -39,11 +39,11 @@ class ChatWorkspaceUITests(unittest.TestCase):
         source = (ROOT / "pages" / "5_Chat_Workspace.py").read_text(
             encoding="utf-8"
         )
-        self.assertIn('with st.popover(\n        "Preferences · " + current_country', source)
+        self.assertIn('with st.popover("＋", help="Attach a document or change preferences"):', source)
         self.assertNotIn('"https://chatgpt.com/"', source)
         self.assertNotIn('"https://claude.ai/"', source)
         self.assertNotIn('"https://gemini.google.com/"', source)
-        self.assertIn('file_type=["docx", "xlsx", "pdf", "pptx"]', source)
+        self.assertIn('type=["docx", "xlsx", "pdf", "pptx"]', source)
         self.assertNotIn('st.title("ALBA")', source)
         self.assertNotIn('st.subheader("How can I help?")', source)
         self.assertNotIn('st.caption(chat_history_status(', source)
@@ -54,6 +54,33 @@ class ChatWorkspaceUITests(unittest.TestCase):
         self.assertIn('"Save project name"', source)
         self.assertIn('"Save chat name"', source)
         self.assertIn('"Move chat"', source)
+
+    def test_delete_chat_from_sidebar(self):
+        class Reply:
+            status_code = 200
+            def json(self):
+                return {"success": True, "result": {"response": "Synthetic answer."}}
+        app = AppTest.from_file(str(ROOT / "pages" / "5_Chat_Workspace.py"), default_timeout=25)
+        app.secrets["CLOUDFLARE_ACCOUNT_ID"] = "SYNTHETIC_ACCOUNT"
+        app.secrets["CLOUDFLARE_API_TOKEN"] = "SYNTHETIC_TOKEN"
+        with patch("chat_backend.requests.post", return_value=Reply()):
+            app.run()
+            app.chat_input[0].set_value("First synthetic topic.").run()
+            first = app.session_state["alba_active_conversation"]
+            app.button(key="alba_new_chat").click().run()
+            app.chat_input[0].set_value("Second synthetic topic.").run()
+            second = app.session_state["alba_active_conversation"]
+            self.assertTrue(app.button(key="alba_sidebar_delete_" + first).disabled)
+            app.checkbox(key="alba_sidebar_delete_confirm_" + first).check().run()
+            app.button(key="alba_sidebar_delete_" + first).click().run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertEqual(app.session_state["alba_active_conversation"], second)
+            self.assertFalse(any(b.key == "alba_open_" + first for b in app.button))
+            app.checkbox(key="alba_sidebar_delete_confirm_" + second).check().run()
+            app.button(key="alba_sidebar_delete_" + second).click().run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertIsNone(app.session_state["alba_active_conversation"])
+            self.assertEqual(len(app.chat_message), 0)
 
     def test_sidebar_can_create_project_and_start_new_chat_in_it(self):
         class Response:
@@ -250,10 +277,7 @@ class ChatWorkspaceUITests(unittest.TestCase):
                 "Nuk arrita të siguroj" in str(m.value)
                 for m in app.markdown
             ))
-            self.assertTrue(any(
-                "Build: 2026-12-09" in str(m.value)
-                for m in app.caption
-            ))
+            self.assertFalse(any("Build:" in str(m.value) for m in app.caption))
 
     def test_independent_reviewer_controls_saved_answer(self):
         import json
@@ -465,12 +489,12 @@ class ChatWorkspaceUITests(unittest.TestCase):
         source = (ROOT / "pages" / "5_Chat_Workspace.py").read_text(encoding="utf-8")
         self.assertNotIn("Sending a message shares it with Cloudflare", source)
         self.assertNotIn("Connection settings", source)
-        self.assertIn('with st.popover(\n        "Preferences · " + current_country', source)
+        self.assertIn('with st.popover("＋", help="Attach a document or change preferences"):', source)
         self.assertIn("Move to project", source)
         # New Chat is centered; existing conversations use Streamlit's
         # native root-level, bottom-docked input.
         self.assertIn('with st.container(key="alba_chat_empty"):', source)
-        self.assertIn('if conversation:\n    _chat_composer_controls()\n    submission = st.chat_input(', source)
+        self.assertIn('if conversation:\n    selected_document = _chat_composer_controls()\n    submission = st.chat_input(', source)
         self.assertIn('key="alba_answer_style"', source)
         self.assertIn('key="alba_jurisdictions"', source)
         self.assertIn('with st.container(key="alba_chat_empty"):', source)

@@ -44,7 +44,7 @@ from fact_verification import (catalog_for_turn, source_instructions, audit_answ
 
 st.set_page_config(page_title="ALBA 2.0", page_icon="⚖️", layout="wide")
 # All ALBA 2.0 UI elements use a single minimal workspace theme.
-# The native Streamlit chat composer owns public document attachments.
+# A single plus menu owns public attachments and composer preferences.
 apply_workspace_ui()
 
 
@@ -191,7 +191,12 @@ if _oidc_configured() and _secret("ALBA_DATABASE_URL"):
         elif st.button("Sign in to save conversations", key="alba_login"):
             st.login()
 
+def _reset_composer_upload() -> None:
+    st.session_state["alba_upload_generation"] = st.session_state.get("alba_upload_generation", 0) + 1
+
+
 def _open_conversation(chat_id: str) -> None:
+    _reset_composer_upload()
     st.session_state["alba_active_conversation"] = chat_id
     st.session_state["alba_new_chat_project"] = None
     st.session_state["alba_pending_chat_text"] = None
@@ -200,6 +205,7 @@ def _open_conversation(chat_id: str) -> None:
 
 
 def _start_chat(project_id: str | None = None) -> None:
+    _reset_composer_upload()
     st.session_state["alba_active_conversation"] = None
     st.session_state["alba_new_chat_project"] = project_id
     st.session_state["alba_pending_chat_text"] = None
@@ -213,8 +219,23 @@ def _mark_history_changed() -> None:
         st.session_state["alba_browser_confirm_exchange"] = True
 
 
+def _delete_chat(chat_id: str) -> None:
+    try:
+        deleted = store.delete_conversation(owner, chat_id)
+    except Exception:
+        st.error("Could not delete the conversation. Try again.")
+        return
+    if not deleted:
+        st.error("The conversation is no longer available.")
+        return
+    if st.session_state.get("alba_active_conversation") == chat_id:
+        _start_chat()
+    _mark_history_changed()
+    st.rerun()
+
+
 def _sidebar_chat_entry(chat: dict, available_projects: list[dict]) -> None:
-    """One-click open, plus compact rename and move controls for each chat."""
+    """One-click open, plus compact rename, move and delete controls."""
     open_col, menu_col = st.columns([5, 1], vertical_alignment="center", gap="small")
     with open_col:
         if st.button(
@@ -230,7 +251,7 @@ def _sidebar_chat_entry(chat: dict, available_projects: list[dict]) -> None:
             _open_conversation(chat["id"])
             st.rerun()
     with menu_col:
-        with st.popover("⋯", help="Rename chat or move to project"):
+        with st.popover("⋯", help="Rename, move or delete chat"):
             renamed = st.text_input(
                 "Rename chat", value=chat["title"],
                 max_chars=MAX_CHAT_TITLE,
@@ -272,6 +293,15 @@ def _sidebar_chat_entry(chat: dict, available_projects: list[dict]) -> None:
                         _mark_history_changed()
                         st.rerun()
                     st.error("Chat is no longer available.")
+            st.divider()
+            confirmed = st.checkbox(
+                "Confirm permanent deletion", key="alba_sidebar_delete_confirm_" + chat["id"],
+            )
+            if st.button(
+                "Delete conversation", key="alba_sidebar_delete_" + chat["id"],
+                disabled=not confirmed, icon=":material/delete:",
+            ):
+                _delete_chat(chat["id"])
 
 
 with st.sidebar:
@@ -552,14 +582,6 @@ with header_left:
         '<div class="alba-top-title">ALBA 2.0</div>',
         unsafe_allow_html=True,
     )
-    # Public deployment fingerprint and presence-only configuration checks.
-    # Never display or log API keys or infer that configured keys are valid.
-    st.caption(
-        "Build: 2026-12-09 • R5 | Exa: "
-        + ("configured" if _secret("EXA_API_KEY") else "not configured")
-        + " | Parallel: "
-        + ("configured" if _secret("PARALLEL_API_KEY") else "not configured")
-    )
 with header_right:
     if st.button(
         "Sources", key="alba_sources_toggle", icon=":material/bookmarks:",
@@ -633,16 +655,7 @@ with chat_area:
                     key="alba_delete_chat_" + active_id,
                     disabled=not confirmed,
                 ):
-                    try:
-                        deleted = store.delete_conversation(owner, active_id)
-                    except Exception:
-                        st.error("Could not delete the conversation. Try again.")
-                    else:
-                        if deleted:
-                            _start_chat()
-                            _mark_history_changed()
-                            st.rerun()
-                        st.error("The conversation is no longer available.")
+                    _delete_chat(active_id)
 
                 st.divider()
                 st.caption("Project")
@@ -875,7 +888,7 @@ if show_sources:
                         "their excerpts are added to the conversation."
                     )
 
-# Use Streamlit's native attachment '+' rather than a separate popover.
+# Use one compact plus menu for attachments and preferences.
 # A new chat is isolated: only this conversation's own messages are passed
 # to the model. Changing project or creating a new chat never links histories.
 account, api_key = (
@@ -946,67 +959,66 @@ _JURISDICTION_FLAGS = {
 }
 
 
-def _chat_composer_controls() -> None:
-    # Keep unconfigured external search out of the normal chat surface.
-    if _secret("EXA_API_KEY") or _secret("PARALLEL_API_KEY"):
-        # Use a new preference key once to move older default-only sessions
-        # onto Auto, while keeping subsequent explicit user selections.
-        st.selectbox(
-            "Search", options=list(SEARCH_MODES), key="alba_search_mode_v2",
-            help="Legal research uses existing official connectors. Web search and Auto may send a short public question to Exa or Parallel. Normal chat disables online retrieval.",
+def _chat_composer_controls():
+    # Streamlit's built-in attachment plus cannot contain arbitrary controls.
+    # Keep the native text composer, but use one shared custom plus popover.
+    with st.popover("＋", help="Attach a document or change preferences"):
+        st.caption("Attach a public document")
+        document = st.file_uploader(
+            "Attach document", type=["docx", "xlsx", "pdf", "pptx"],
+            key="alba_composer_upload_" + str(st.session_state.get("alba_upload_generation", 0)),
+            accept_multiple_files=False, label_visibility="collapsed",
+            disabled=bool(pending_attachment),
         )
-        if st.session_state.get("alba_search_mode_v2") in ("Web search", "Auto"):
+        st.divider()
+        st.caption("Preferences")
+        if _secret("EXA_API_KEY") or _secret("PARALLEL_API_KEY"):
+            st.selectbox(
+                "Search", options=list(SEARCH_MODES), key="alba_search_mode_v2",
+                help="Legal research uses official connectors. Auto and Web search may send a short public question to Exa or Parallel. Normal chat disables online retrieval.",
+            )
+            # Render the widget even when disabled to preserve its selection.
             st.selectbox(
                 "Web provider", options=["Automatic"] + [
                     name for name, key in (("Exa", "EXA_API_KEY"), ("Parallel", "PARALLEL_API_KEY"))
                     if _secret(key)
                 ], key="alba_web_provider",
+                disabled=st.session_state.get("alba_search_mode_v2") not in ("Web search", "Auto"),
                 help="Automatic prefers Exa, using Parallel for comparative research. One provider per request.",
             )
-            st.caption("Public questions only. Search uses account credits; no automatic retries or paid fallback. No attachments or full chat history are sent.")
-    else:
-        st.session_state.pop("alba_search_mode_v2", None)
-    # A single compact preference menu replaces three separate toolbar cards.
-    selected = st.session_state.get("alba_jurisdictions", ["European Union"])
-    current_country = _JURISDICTION_FLAGS.get(selected[0], "🌐") if selected else "🌐"
-    with st.popover(
-        "Preferences · " + current_country,
-        icon=":material/tune:",
-        help="Choose jurisdictions and the answer style for future responses",
-    ):
+            st.caption("Public questions only. Uses account credits. No attachments or full chat history are sent to search providers.")
+        else:
+            st.session_state.pop("alba_search_mode_v2", None)
         st.multiselect(
             "Jurisdictions", options=list(SUPPORTED_JURISDICTIONS),
-            default=["European Union"],
-            key="alba_jurisdictions",
+            default=["European Union"], key="alba_jurisdictions",
             max_selections=6,
             format_func=lambda name: _JURISDICTION_FLAGS.get(name, "🌐") + " " + name,
             help="Guides scope only; does not claim live access to official legal texts.",
         )
         st.selectbox(
-            "Answer style", options=list(ANSWER_STYLES),
-            key="alba_answer_style",
+            "Answer style", options=list(ANSWER_STYLES), key="alba_answer_style",
             help="Changes the style of the next reply.",
         )
+    if document is not None:
+        st.caption("Attached: " + document.name)
+    return document
 
 
-# A blank chat gets a centered input. Once it has messages, the very same
-# native chat widget is placed at root level and Streamlit docks it below.
+# Keep the native text input docked in existing conversations.
 chat_input_options = dict(
     key="alba_chat_prompt",
     max_chars=MAX_USER_CHARS,
-    accept_file=True,
-    file_type=["docx", "xlsx", "pdf", "pptx"],
-    max_upload_size=12,
     disabled=not (account and api_key) or bool(pending_attachment),
 )
 if conversation:
-    _chat_composer_controls()
+    selected_document = _chat_composer_controls()
     submission = st.chat_input(
         "Message…", **chat_input_options,
     )
 else:
     with st.container(key="alba_chat_empty"):
-        _chat_composer_controls()
+        selected_document = _chat_composer_controls()
         submission = st.chat_input(
             "Message…", **chat_input_options,
         )
@@ -1018,12 +1030,12 @@ if submission:
         submission.strip() if isinstance(submission, str)
         else (submission.text or "").strip()
     )
-    # Streamlit's native + attaches a file to the very same chat submission.
-    # No separate uploader or temporary upload state is required.
-    uploads = list(submission.files) if not isinstance(submission, str) else []
-    if uploads:
+    # Consume the selected public file only when the user submits the text.
+    # A new uploader key prevents it from being silently reused next turn.
+    if selected_document is not None:
+        document = selected_document
+        _reset_composer_upload()
         # Validate both file size and contents before any AI request.
-        document = uploads[0]
         if len(document.getvalue()) > 12 * 1024 * 1024:
             st.error("The uploaded file exceeds the 12 MB limit.")
             st.stop()
