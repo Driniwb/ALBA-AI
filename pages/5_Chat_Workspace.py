@@ -550,6 +550,14 @@ with header_left:
         '<div class="alba-top-title">ALBA 2.0</div>',
         unsafe_allow_html=True,
     )
+    # Public deployment fingerprint and presence-only configuration checks.
+    # Never display or log API keys or infer that configured keys are valid.
+    st.caption(
+        "Build: 2026-12-09 • R3 | Exa: "
+        + ("configured" if _secret("EXA_API_KEY") else "not configured")
+        + " | Parallel: "
+        + ("configured" if _secret("PARALLEL_API_KEY") else "not configured")
+    )
 with header_right:
     if st.button(
         "Sources", key="alba_sources_toggle", icon=":material/bookmarks:",

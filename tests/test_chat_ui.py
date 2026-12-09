@@ -232,6 +232,29 @@ class ChatWorkspaceUITests(unittest.TestCase):
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(len(app.chat_message), 4)
 
+    def test_named_directive_no_evidence_never_calls_model(self):
+        app = AppTest.from_file(
+            str(ROOT / "pages" / "5_Chat_Workspace.py"), default_timeout=25
+        )
+        app.secrets["CLOUDFLARE_ACCOUNT_ID"] = "SYNTHETIC_ACCOUNT"
+        app.secrets["CLOUDFLARE_API_TOKEN"] = "SYNTHETIC_TOKEN"
+        with patch("chat_backend.requests.post") as model:
+            app.run()
+            app.chat_input[0].set_value(
+                "Identifiko legjislacionin shqiptar që përafron Direktivën (BE) 2019/520. Krahasoje me mënyrën e transpozimit të saj në Itali, Gjermani dhe Kroaci. Identifiko boshllëqet ligjore dhe jep rekomandime për Shqipërinë, duke cituar burimet zyrtare dhe lidhjet direkte të akteve ligjore."
+            ).run()
+            self.assertEqual(len(app.exception), 0)
+            model.assert_not_called()
+            self.assertEqual(len(app.chat_message), 2)
+            self.assertTrue(any(
+                "Nuk arrita të siguroj" in str(m.value)
+                for m in app.markdown
+            ))
+            self.assertTrue(any(
+                "Build: 2026-12-09" in str(m.value)
+                for m in app.caption
+            ))
+
     def test_chat_continues_when_browser_acknowledgement_never_arrives(self):
         class Reply:
             status_code = 200
