@@ -35,13 +35,15 @@ class WorkspaceShellTests(unittest.TestCase):
         self.assertNotIn("st.switch_page(", chat)
         self.assertNotIn('st.markdown("**Legal Assistant**")', chat)
 
-    def test_native_attachment_and_closed_sources_panel(self):
+    def test_shared_plus_attachment_and_closed_sources_panel(self):
         chat = (ROOT / "pages/5_Chat_Workspace.py").read_text(encoding="utf-8")
-        self.assertIn("accept_file=True", chat)
-        self.assertIn('file_type=["docx", "xlsx", "pdf", "pptx"]', chat)
+        self.assertIn('with st.popover("＋", help="Attach a document or change preferences"):', chat)
+        self.assertIn("st.file_uploader(", chat)
+        self.assertIn('type=["docx", "xlsx", "pdf", "pptx"]', chat)
         self.assertIn("screen_upload(", chat)
         self.assertIn('st.session_state.get("alba_sources_open", False)', chat)
-        self.assertIn("list(submission.files)", chat)
+        self.assertIn("if selected_document is not None:", chat)
+        self.assertIn("_reset_composer_upload()", chat)
 
     def test_workspace_visual_theme_has_light_background_and_accessible_ink(self):
         theme = (ROOT / "alba_workspace_ui.py").read_text(encoding="utf-8")

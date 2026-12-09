@@ -222,15 +222,36 @@ def audit_answer(question, answer, catalog, *, account_id, api_token, post=None)
             headers={"Authorization": f"Bearer {api_token}", "Content-Type": "application/json"},
             json={"messages": [{"role": "system", "content": _REVIEW_PROMPT},
                                {"role": "user", "content": data}],
-                  "max_completion_tokens": 3000, "temperature": 0, "stream": False},
-            timeout=(5, 65), allow_redirects=False,
+                  "max_completion_tokens": 4096, "temperature": 0, "stream": False},
+            timeout=(5, 95), allow_redirects=False,
         )
         if response.status_code != 200:
-            return Audit(False, "reviewer_unavailable")
-        raw = extract_ai_text(response.json())
+            status = response.status_code
+            # Numeric status only; do not expose raw provider payloads,
+            # headers, account IDs, prompts or credentials.
+            return Audit(False, f"reviewer_http_{status}" if type(status) is int and 100 <= status <= 599 else "reviewer_http_error")
+        try:
+            payload = response.json()
+        except (ValueError, TypeError):
+            return Audit(False, "reviewer_invalid_response")
+        if isinstance(payload, dict) and payload.get("success") is False:
+            return Audit(False, "reviewer_provider_rejection")
+        result = payload.get("result", payload) if isinstance(payload, dict) else {}
+        choices = result.get("choices", []) if isinstance(result, dict) else []
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+            if choices[0].get("finish_reason") in {"length", "max_tokens"}:
+                return Audit(False, "reviewer_output_limit")
+        try:
+            raw = extract_ai_text(payload)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return Audit(False, "reviewer_empty_response")
         return _parse_review(raw, units, catalog)
-    except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError):
-        return Audit(False, "reviewer_unavailable")
+    except requests.Timeout:
+        return Audit(False, "reviewer_timeout")
+    except requests.RequestException:
+        return Audit(False, "reviewer_connection_error")
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return Audit(False, "reviewer_invalid_response")
 
 def withheld_message(question, reason):
     sq = bool(re.search(r"(?i)[ëç]|\b(?:ligj\w*|direktiv\w*|gjej|krahas\w*|identifiko|shpjego|kërko|vazhdo)\b", question))
@@ -245,7 +266,7 @@ def withheld_message(question, reason):
         "candidate_limit": ("kufirin e gjatësisë së verifikimit", "the verification length limit"),
         "privacy_block": ("kufizime të mbrojtjes së të dhënave", "privacy restrictions"),
     }
-    pair = reasons.get(reason, ("pamundësi për të përfunduar kontrollin e pavarur", "an incomplete or unavailable independent review"))
+    pair = reasons.get(reason, ("pamundësisë për të përfunduar kontrollin e pavarur", "an incomplete or unavailable independent review"))
     if sq:
         return ("Përgjigjja nuk u publikua për shkak të " + pair[0] +
                 ". Nuk mund ta paraqes si analizë të mbështetur në evidencë. "
@@ -267,3 +288,33 @@ def audit_note(audit, catalog):
     if legend:
         note += "\n" + "\n".join(legend)
     return note
+
+
+def retrieved_excerpt_note(question, catalog, *, limit=2200):
+    """Source-only fallback: no model output, inference, or new network call.
+
+    Render literal data as an indented code block so external Markdown or
+    instructions cannot create active links or impersonate application notices.
+    The original source trace supplies links separately.
+    """
+    if not catalog:
+        return ""
+    sq = bool(re.search(r"(?i)[ëç]|\b(?:ligj\w*|direktiv\w*|gjej|krahas\w*|identifiko|shpjego|kërko|vazhdo)\b", question))
+    intro = ("\n\n**Fragmente të marra nga burimet (pa analizë të verifikuar)**\n\n"
+             "Këto janë pjesë të tekstit të marrë, jo përfundime juridike. "
+             "Nuk konfirmojnë statusin e aktit apo plotësinë e transpozimit."
+             if sq else "\n\n**Retrieved source excerpts (no verified analysis)**\n\n"
+             "These are retrieved text fragments, not legal findings. They do not establish current status or complete transposition.")
+    sections = []
+    remaining = limit
+    for sid, source in catalog.items():
+        excerpt = source.text.strip()[:min(420, remaining)]
+        if not excerpt:
+            continue
+        if scan_text_fields(excerpt, public_legal=True).blocked:
+            continue
+        sections.append("\n\n" + sid + ":\n\n" + "\n".join("    " + line for line in excerpt.splitlines()))
+        remaining -= len(excerpt)
+        if remaining <= 0:
+            break
+    return intro + "".join(sections) if sections else ""

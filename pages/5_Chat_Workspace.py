@@ -40,7 +40,8 @@ from legal_sources_probe import probe_case
 from web_search import SEARCH_MODES, wants_web, search_web, saved_web_sources, choose_provider, WebSearch
 from legal_answer_guard import research_evidence_gap, explicit_reference
 from fact_verification import (catalog_for_turn, source_instructions, audit_answer,
-                               answer_has_specific_claims, withheld_message, audit_note, Audit)
+                               answer_has_specific_claims, withheld_message, audit_note, Audit,
+                               retrieved_excerpt_note)
 
 st.set_page_config(page_title="ALBA 2.0", page_icon="⚖️", layout="wide")
 # All ALBA 2.0 UI elements use a single minimal workspace theme.
@@ -1186,7 +1187,10 @@ if (prompt or retry or staged_submission) and pending:
                         if catalog:
                             audit = audit_answer(pending, candidate, catalog,
                                                  account_id=account, api_token=api_key)
-                            reply = candidate if audit.approved else withheld_message(pending, audit.reason)
+                            reply = candidate if audit.approved else (
+                                withheld_message(pending, audit.reason)
+                                + retrieved_excerpt_note(pending, catalog)
+                            )
                             verification_trace = audit_note(audit, catalog)
                         elif answer_has_specific_claims(candidate):
                             audit = Audit(False, "no_evidence")

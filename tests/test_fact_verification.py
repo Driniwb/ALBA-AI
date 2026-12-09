@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import Mock
 from fact_verification import (
     Evidence, audit_answer, catalog_for_turn, answer_has_specific_claims,
+    retrieved_excerpt_note,
 )
 from legal_research_engine import ResearchBundle, ResearchSource
 from web_search import WebSearch, WebSource
@@ -85,3 +86,26 @@ class FactVerificationTests(unittest.TestCase):
         self.assertEqual(catalog_for_turn(QUESTION, bundle, None), {})
         web = WebSearch(sources=[WebSource("Directive 2019/520", URL, TEXT)])
         self.assertEqual(list(catalog_for_turn(QUESTION, bundle, web)), ["W1"])
+
+
+    def test_distinct_reviewer_failure_codes(self):
+        import requests
+        for status in (400, 401, 403, 429, 503):
+            result = self.audit(ANSWER, review([], status=status))
+            self.assertEqual(result.reason, f"reviewer_http_{status}")
+        post = Mock(side_effect=requests.Timeout())
+        self.assertEqual(self.audit(ANSWER, post).reason, "reviewer_timeout")
+        post = review([])
+        post.return_value.json.return_value = {"result": {"choices": [
+            {"finish_reason": "length", "message": {"content": ""}}
+        ]}}
+        self.assertEqual(self.audit(ANSWER, post).reason, "reviewer_output_limit")
+        post = review([])
+        post.return_value.json.return_value = {"result": {}}
+        self.assertEqual(self.audit(ANSWER, post).reason, "reviewer_empty_response")
+
+    def test_source_only_fallback_contains_no_generated_claim(self):
+        note = retrieved_excerpt_note(QUESTION, CATALOG)
+        self.assertIn(TEXT, note)
+        self.assertNotIn(ANSWER, note)
+        self.assertIn("no verified analysis", note)
