@@ -255,6 +255,60 @@ class ChatWorkspaceUITests(unittest.TestCase):
                 for m in app.caption
             ))
 
+    def test_independent_reviewer_controls_saved_answer(self):
+        import json
+        from web_search import WebSearch, WebSource
+
+        url = "https://eur-lex.europa.eu/eli/dir/2019/520/oj"
+        text = ("Directive (EU) 2019/520 concerns the interoperability of electronic "
+                "road toll systems and cross-border exchange of information.")
+        query = "Shpjego objektin e Direktivës (BE) 2019/520."
+        for approved in (True, False):
+            with self.subTest(approved=approved):
+                candidate = ("Direktiva (BE) 2019/520 lidhet me tarifimin elektronik rrugor. [W1]"
+                             if approved else "Direktiva (BE) 2019/520 rregullon sigurimet e jetës. [W1]")
+                report = json.dumps({"rows": [{"id": 1,
+                    "verdict": "supported" if approved else "unsupported",
+                    "evidence": [{"source": "W1", "quote": text}] if approved else []}]})
+                calls = []
+
+                class Reply:
+                    status_code = 200
+                    def __init__(self, content):
+                        self.content = content
+                    def json(self):
+                        return {"success": True, "result": {"response": self.content}}
+
+                def model_post(endpoint, **kwargs):
+                    calls.append(endpoint)
+                    return Reply(report if "glm-4.7-flash" in endpoint else candidate)
+
+                app = AppTest.from_file(
+                    str(ROOT / "pages" / "5_Chat_Workspace.py"), default_timeout=25
+                )
+                app.secrets["CLOUDFLARE_ACCOUNT_ID"] = "SYNTHETIC_ACCOUNT"
+                app.secrets["CLOUDFLARE_API_TOKEN"] = "SYNTHETIC_TOKEN"
+                app.secrets["EXA_API_KEY"] = "SYNTHETIC_SEARCH"
+                source = WebSearch(provider="Exa", sources=[WebSource("Directive (EU) 2019/520", url, text)])
+                with patch("web_search.search_web", return_value=source), patch(
+                    "chat_backend.requests.post", side_effect=model_post
+                ):
+                    app.run()
+                    app.chat_input[0].set_value(query).run()
+                    self.assertEqual(len(app.exception), 0)
+                    self.assertEqual(len(calls), 2)
+                    self.assertIn("gemma", calls[0])
+                    self.assertIn("glm-4.7-flash", calls[1])
+                    shown = "\n".join(str(m.value) for m in app.markdown)
+                    self.assertIn("Fact-check:", shown)
+                    self.assertEqual(candidate in shown, approved)
+                    if not approved:
+                        self.assertIn("Përgjigjja nuk u publikua", shown)
+                    app.run()
+                    self.assertEqual(len(calls), 2)
+                    shown = "\n".join(str(m.value) for m in app.markdown)
+                    self.assertEqual(candidate in shown, approved)
+
     def test_chat_continues_when_browser_acknowledgement_never_arrives(self):
         class Reply:
             status_code = 200
