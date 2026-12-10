@@ -223,7 +223,7 @@ def audit_answer(question, answer, catalog, *, account_id, api_token, post=None)
             json={"messages": [{"role": "system", "content": _REVIEW_PROMPT},
                                {"role": "user", "content": data}],
                   "max_completion_tokens": 4096, "temperature": 0, "stream": False},
-            timeout=(5, 95), allow_redirects=False,
+            timeout=(3, 12), allow_redirects=False,
         )
         if response.status_code != 200:
             status = response.status_code
