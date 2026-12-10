@@ -41,6 +41,7 @@ from web_search import SEARCH_MODES, wants_web, search_web, saved_web_sources, c
 from legal_answer_guard import research_evidence_gap, explicit_reference
 from fact_verification import (catalog_for_turn, source_instructions, audit_answer,
                                answer_has_specific_claims, withheld_message, audit_note, Audit,
+                               _validate_citations,
                                retrieved_excerpt_note)
 
 st.set_page_config(page_title="ALBA 2.0", page_icon="⚖️", layout="wide")
@@ -1158,8 +1159,8 @@ if (prompt or retry or staged_submission) and pending:
                     if bundle.warnings and not bundle.was_retrieved():
                         research_evidence += (
                             "\nOfficial retrieval was attempted but the "
-                            "source text was not confirmed; use only the "
-                            "official entry-point links, with a limitation note. "
+                            "source text was not confirmed; distinguish general knowledge "
+                            "and preliminary analysis from verified findings. "
                             + " ".join(bundle.warnings[:2])[:300]
                         )
                     # Static navigation-only replies do not claim retrieval.
@@ -1169,9 +1170,32 @@ if (prompt or retry or staged_submission) and pending:
                     )
                     catalog = catalog_for_turn(pending, bundle, web)
                     verification_trace = ""
-                    reply = navigation or gap
+                    reply = navigation
                     if reply is None:
-                        candidate = generate_chat_reply(
+                        preliminary = (
+                            "\nBEST-EFFORT ANSWER POLICY: Answer the actual question as "
+                            "fully as possible. Missing sources or incomplete research "
+                            "are not a reason to refuse an entire response. Give useful "
+                            "general knowledge, legal reasoning, likely research directions, "
+                            "drafts and recommendations. Distinguish retrieved facts from "
+                            "preliminary knowledge, assumptions and interpretation. "
+                            "For a named act, you may explain its likely scope from "
+                            "established knowledge if explicitly marked not independently "
+                            "verified. Do not invent exact legal provisions, quotations, "
+                            "implementing acts, figures, dates or source identifiers. "
+                            "Do not assert current legal status without evidence. "
+                            "Omit unverifiable URLs; source links are supplied separately. "
+                            "In comparative work, offer a provisional comparison and "
+                            "verification steps rather than withholding all analysis. "
+                            "Use the language of the question."
+                        )
+                        if gap:
+                            preliminary += (
+                                "\nThe current search did not establish adequate evidence. "
+                                "Provide a substantive preliminary answer, clearly label "
+                                "uncertainty, and do not imply official verification."
+                            )
+                        generation_args = dict(
                             mode=mode, history=messages, user_text=pending,
                             account_id=account, api_token=api_key,
                             answer_style=st.session_state.get("alba_answer_style", "Lawyer"),
@@ -1179,27 +1203,69 @@ if (prompt or retry or staged_submission) and pending:
                             research_evidence=research_evidence[:9000],
                             web_evidence=web.evidence() if web else "",
                             web_attempted=web_requested,
-                            audit_instructions=source_instructions(catalog),
                             allow_model_fallback=not bool(catalog),
                         )
-                        # A separate reviewer only sees the candidate, current
-                        # public question and evidence. Never show/save a failed draft.
-                        if catalog:
-                            audit = audit_answer(pending, candidate, catalog,
-                                                 account_id=account, api_token=api_key)
-                            reply = candidate if audit.approved else (
-                                withheld_message(pending, audit.reason)
-                                + retrieved_excerpt_note(pending, catalog)
-                            )
+                        candidate = generate_chat_reply(
+                            **generation_args,
+                            audit_instructions=source_instructions(catalog) + preliminary,
+                        )
+                        audit = audit_answer(
+                            pending, candidate, catalog,
+                            account_id=account, api_token=api_key,
+                        ) if catalog else Audit(False, "no_evidence")
+                        if audit.approved:
+                            reply = candidate
                             verification_trace = audit_note(audit, catalog)
-                        elif answer_has_specific_claims(candidate):
-                            audit = Audit(False, "no_evidence")
+                        elif audit.reason == "privacy_block":
                             reply = withheld_message(pending, audit.reason)
                             verification_trace = audit_note(audit, catalog)
                         else:
-                            reply = candidate
-                    elif gap:
-                        verification_trace = "\n\n**Fact-check:** no adequate evidence; substantive answer not generated."
+                            # Technical reviewer failures are not factual findings.
+                            # Explicit citation/claim failures require a fresh, cautious
+                            # answer rather than publication of the rejected candidate.
+                            technical = (
+                                audit.reason.startswith("reviewer_")
+                                or audit.reason in {
+                                    "no_evidence", "candidate_limit",
+                                    "invalid_review", "incomplete_review",
+                                }
+                            )
+                            if technical and not _validate_citations(candidate, catalog):
+                                reply = candidate
+                            else:
+                                try:
+                                    revised = generate_chat_reply(
+                                        **generation_args,
+                                        audit_instructions=preliminary + (
+                                            "\nA previous attempt did not pass source checks. "
+                                            "Give a fresh, cautious answer. Do not quote "
+                                            "legislation or give precise unsupported legal "
+                                            "or numerical claims. Do not include URLs. "
+                                            "Use only real source IDs for statements directly "
+                                            "supported by the supplied excerpts. Focus on "
+                                            "general analysis, hypotheses, and next steps."
+                                        ),
+                                    )
+                                    if _validate_citations(revised, catalog):
+                                        reply = withheld_message(pending, "unknown_source_id")
+                                        if catalog:
+                                            reply += retrieved_excerpt_note(pending, catalog)
+                                    else:
+                                        reply = revised
+                                except ValueError:
+                                    reply = withheld_message(pending, audit.reason)
+                                    if catalog:
+                                        reply += retrieved_excerpt_note(pending, catalog)
+                            if reply.startswith(withheld_message(pending, audit.reason)) or reply.startswith(
+                                withheld_message(pending, "unknown_source_id")
+                            ):
+                                verification_trace = audit_note(audit, catalog)
+                            elif catalog or gap or answer_has_specific_claims(reply):
+                                verification_trace = (
+                                    "\n\n**Fact-check:** Preliminary answer; independent "
+                                    "verification incomplete (" + audit.reason.replace("_", " ")
+                                    + "). Confirm legal and factual details before official use."
+                                )
                     trace = source_note(bundle)
                     if not trace and bundle.sources:
                         refs = [
@@ -1220,13 +1286,16 @@ if (prompt or retry or staged_submission) and pending:
                         trace += web.trace()
                     elif explicit_reference(pending, messages):
                         trace += "\n\n**Web search:** not used (selected mode: " + search_mode + ")."
-                    trace = verification_trace + trace
-                    if trace:
-                        if len(reply) + len(trace) > 8500:
-                            # Do not truncate a reviewed answer mid-claim and
-                            # then label the changed answer as checked.
-                            reply = withheld_message(pending, "candidate_limit")
-                            trace = "\n\n**Fact-check:** answer withheld; combined response/source trace exceeds storage limit."
+                    # Preserve the answer and verification status first; omit
+                    # the optional source trace if it would exceed storage.
+                    if len(reply) + len(verification_trace) > 8500:
+                        reply = reply[:8000].rstrip() + "\n\n[Response shortened for storage.]"
+                        verification_trace = (
+                            "\n\n**Fact-check:** Response shortened; the displayed "
+                            "version is not independently verified in full."
+                        )
+                    reply += verification_trace
+                    if trace and len(reply) + len(trace) <= 8500:
                         reply += trace
         except ValueError as exc:
             # Preserve the exact question and rerender the Retry controls.
