@@ -1233,29 +1233,11 @@ if (prompt or retry or staged_submission) and pending:
                             if technical and not _validate_citations(candidate, catalog):
                                 reply = candidate
                             else:
-                                try:
-                                    revised = generate_chat_reply(
-                                        **generation_args,
-                                        audit_instructions=preliminary + (
-                                            "\nA previous attempt did not pass source checks. "
-                                            "Give a fresh, cautious answer. Do not quote "
-                                            "legislation or give precise unsupported legal "
-                                            "or numerical claims. Do not include URLs. "
-                                            "Use only real source IDs for statements directly "
-                                            "supported by the supplied excerpts. Focus on "
-                                            "general analysis, hypotheses, and next steps."
-                                        ),
-                                    )
-                                    if _validate_citations(revised, catalog):
-                                        reply = withheld_message(pending, "unknown_source_id")
-                                        if catalog:
-                                            reply += retrieved_excerpt_note(pending, catalog)
-                                    else:
-                                        reply = revised
-                                except ValueError:
-                                    reply = withheld_message(pending, audit.reason)
-                                    if catalog:
-                                        reply += retrieved_excerpt_note(pending, catalog)
+                                # Do not call the generator a second time in the
+                                # same turn or publish a rejected factual claim.
+                                reply = withheld_message(pending, audit.reason)
+                                if catalog:
+                                    reply += retrieved_excerpt_note(pending, catalog)
                             if reply.startswith(withheld_message(pending, audit.reason)) or reply.startswith(
                                 withheld_message(pending, "unknown_source_id")
                             ):
