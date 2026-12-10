@@ -259,24 +259,31 @@ class ChatWorkspaceUITests(unittest.TestCase):
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(len(app.chat_message), 4)
 
-    def test_named_directive_no_evidence_never_calls_model(self):
+    def test_named_directive_no_evidence_returns_preliminary_answer(self):
         app = AppTest.from_file(
             str(ROOT / "pages" / "5_Chat_Workspace.py"), default_timeout=25
         )
         app.secrets["CLOUDFLARE_ACCOUNT_ID"] = "SYNTHETIC_ACCOUNT"
         app.secrets["CLOUDFLARE_API_TOKEN"] = "SYNTHETIC_TOKEN"
-        with patch("chat_backend.requests.post") as model:
+        class Reply:
+            status_code = 200
+            def json(self):
+                return {"success": True, "result": {
+                    "response": "Analizë paraprake e Direktivës (BE) 2019/520: duhen kontrolluar masat kombëtare."
+                }}
+        with patch("chat_backend.requests.post", return_value=Reply()) as model:
             app.run()
             app.chat_input[0].set_value(
                 "Identifiko legjislacionin shqiptar që përafron Direktivën (BE) 2019/520. Krahasoje me mënyrën e transpozimit të saj në Itali, Gjermani dhe Kroaci. Identifiko boshllëqet ligjore dhe jep rekomandime për Shqipërinë, duke cituar burimet zyrtare dhe lidhjet direkte të akteve ligjore."
             ).run()
             self.assertEqual(len(app.exception), 0)
-            model.assert_not_called()
+            model.assert_called_once()
             self.assertEqual(len(app.chat_message), 2)
             self.assertTrue(any(
-                "Nuk arrita të siguroj" in str(m.value)
+                "Analizë paraprake" in str(m.value)
                 for m in app.markdown
             ))
+            self.assertTrue(any("Preliminary answer" in str(m.value) for m in app.markdown))
             self.assertFalse(any("Build:" in str(m.value) for m in app.caption))
 
     def test_independent_reviewer_controls_saved_answer(self):
