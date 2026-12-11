@@ -100,21 +100,87 @@ class PreparedToc:
     source_text_modified: bool = False
 
 
-def directive_title(filename: str, text: str) -> str:
-    """Identify a source title without inventing a legal act reference."""
-    head = text[:12000]
-    match = re.search(
-        r"(?i)\b(?:DIRECTIVE|DIREKTIV[AEË])\s+"
-        r"(?:\((?:EU|BE|EC|KE)\)\s*)?"
-        r"\d{4}/\d{1,5}/(?:EU|BE|EC|KE|EEC|KEE)\b",
-        head,
+# Identity is extracted from the opening title, never from cited acts.
+_ACT_HEADING = re.compile(
+    r"(?m)^[ \t]*(?:(?:COMMISSION|COUNCIL|IMPLEMENTING|DELEGATED|"
+    r"KOMISIONIT|KËSHILLIT|I|E|ZBATUESE|DELEGUAR)[ \t]+)*"
+    r"(?P<kind>DIRECTIVE|REGULATION|DECISION|DIREKTIV[AEË]|"
+    r"RREGULLORE|VENDIM)(?=[ \t\n(]|$)"
+)
+_TITLE_BOUNDARY = re.compile(
+    r"(?im)^[ \t]*(?:Having regard\b|Whereas\b|Considering\b|"
+    r"Duke pasur parasysh\b|Duke marrë parasysh\b|"
+    r"\(\s*\d+\s*\)|Article\s+\d+\b|Neni\s+\d+\b)"
+)
+_ACT_NUMBER = re.compile(
+    r"^\s*(?:\((?P<jur>EU|EC|EEC|BE|KE|KEE|EURATOM)\)\s*)?"
+    r"(?:No\.?\s+|nr\.?\s+)?"
+    r"(?P<a>\d{1,5})\s*/\s*(?P<b>\d{1,5})"
+    r"(?:\s*/\s*(?P<suffix>EU|EC|EEC|BE|KE|KEE|EURATOM))?"
+    r"(?![\w/])", re.I
+)
+_CELEX_FILENAME = re.compile(r"(?i)\bCELEX[_-]3(\d{4})([LRD])(\d{4,5})(?=[_.-]|$)")
+# Only a standalone parenthesised identifier in the opening decision title
+# is accepted for the older Official Journal decision layout.
+_OLD_DECISION_NUMBER = re.compile(
+    r"(?im)^[ \t]*\((\d{4}/\d{1,5}/(?:EU|EC|EEC|BE|KE|KEE))\)[ \t]*$"
+)
+
+
+def _source_act_title(filename: str, text: str) -> str | None:
+    # The first heading must be within the opening title area, before any
+    # recitals, legal bases or operative articles. Never scan further.
+    head = text[:2500].replace("\u00a0", " ")
+    boundary = _TITLE_BOUNDARY.search(head)
+    if boundary:
+        head = head[:boundary.start()]
+    heading = _ACT_HEADING.search(head)
+    if not heading:
+        return None
+    kind = heading.group("kind")
+    tail = head[heading.end():]
+    number = _ACT_NUMBER.match(tail)
+    if number:
+        identifier = " ".join(number.group(0).split())
+        a, b = number.group("a"), number.group("b")
+        # Historic regulations use No 123/2009; modern acts use 2009/123.
+        if re.search(r"\b(?:No|nr)\.?\s", identifier, re.I) and len(b) == 4:
+            year, serial = b, a
+        else:
+            year, serial = a, b
+        if len(year) != 4:
+            return None
+    elif kind in {"DECISION", "VENDIM"}:
+        old = _OLD_DECISION_NUMBER.search(tail)
+        if not old:
+            return None
+        identifier = old.group(1)
+        year, serial, _ = identifier.split("/")
+    else:
+        return None
+    # An official filename is corroboration, never a source for inventing
+    # the act's number. A mismatch means the identity is unconfirmed.
+    file_ref = _CELEX_FILENAME.search(PurePath(filename).name)
+    type_code = (
+        "L" if kind.startswith(("DIRECT", "DIREKT")) else
+        "R" if kind in {"REGULATION", "RREGULLORE"} else "D"
     )
-    if match:
-        return match.group(0).strip()
-    # Consolidated CELEX titles have many layouts. Keep the actual source
-    # filename instead of inventing the directive's identifier.
+    if file_ref and (
+        file_ref.group(1) != year or file_ref.group(2).upper() != type_code
+        or int(file_ref.group(3)) != int(serial)
+    ):
+        return None
+    prefix = " ".join(head[heading.start():heading.end()].split())
+    return f"{prefix} {identifier}"
+
+
+def directive_title(filename: str, text: str) -> str:
+    """Use verified opening title or the literal filename, not a cited act."""
+    title = _source_act_title(filename, text)
+    if title:
+        return title
     fallback = PurePath(filename).stem.replace("_", " ").strip()
-    return fallback[:180] if fallback else "Direktiva e ngarkuar"
+    return fallback[:180] if fallback else "Dokumenti i ngarkuar"
 
 
 def prepare_toc(filename: str, data: bytes) -> PreparedToc:
@@ -227,6 +293,9 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
     if scan_text_fields(title, public_legal=True).blocked:
         raise ValueError(BLOCK_NOTICE_SQ)
     warnings = list(extracted.warnings) + list(media.warnings)
+    if _source_act_title(filename, extracted.text) is None:
+        warnings.insert(0, "Identiteti i aktit nuk u konfirmua nga titulli burimor; "
+                        "shfaqet vetëm emri i skedarit. Verifikojeni me dokumentin origjinal.")
     if removed_layout_count:
         warnings.append(
             f"{removed_layout_count} rreshta të identifikuar si tituj ose "
