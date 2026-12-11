@@ -160,8 +160,16 @@ class OneUploadTocTests(unittest.TestCase):
             "Kërkesat e këtij aneksi zbatohen nga autoritetet kompetente."
         )
         sq = prepare_toc("albanian_source.docx", as_docx(albanian))
-        translated = {unit.reference: "Sample English text with legal obligations."
-                      for unit in sq.units}
+        translated = {
+            "1.1": (
+                "Article 1\nPurpose\n"
+                "1. Member States shall take necessary measures under this Directive."
+            ),
+            "ANEKSI I": (
+                "ANNEX I\nTechnical provisions\n"
+                "These requirements shall apply to competent authorities."
+            ),
+        }
         doc = Document(BytesIO(export_word(
             sq, translated, output_language="en"
         )))
