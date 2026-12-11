@@ -12,7 +12,7 @@ import hashlib
 from pathlib import PurePath
 import re
 
-from toc_builder import Provision, extract_document, pdf_extraction_flags, clean_eurlex_pdf_text
+from toc_builder import Provision, extract_document, pdf_extraction_flags, clean_eurlex_pdf_text, reflow_pdf_article_text
 from toc_language import detect_toc_language
 from toc_media import extract_source_media, group_pictures_by_unit, SourcePicture
 from toc_template import built_in_blank_toc, create_toc_using_template
@@ -280,6 +280,7 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
     # Associate figures against the ORIGINAL text before removing recognisable
     # publisher headers/footers; this preserves the source mapping.
     removed_layout_count = 0
+    reflowed_count = 0
     if filename.lower().endswith(".pdf"):
         clean_units = []
         for unit in units:
@@ -287,6 +288,15 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
             removed_layout_count += len(removed)
             if not cleaned.strip():
                 raise TocImportError("structure")
+            # Only ordinary article prose is reflowed. Annexes, embedded
+            # figures and technical layouts keep their original line order.
+            if (
+                re.match(r"^(?:Neni\s+)?\d", unit.reference)
+                and not grouped.get(unit.reference)
+            ):
+                reflowed = reflow_pdf_article_text(cleaned)
+                reflowed_count += int(reflowed != cleaned)
+                cleaned = reflowed
             clean_units.append(Provision(unit.reference, cleaned))
         units = clean_units
     title = directive_title(filename, extracted.text)
@@ -300,6 +310,11 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
         warnings.append(
             f"{removed_layout_count} rreshta të identifikuar si tituj ose "
             "shënime botimi EUR-Lex janë përjashtuar nga rreshtat e ToC."
+        )
+    if reflowed_count:
+        warnings.append(
+            f"Në {reflowed_count} njësi janë bashkuar rreshtat vizualë të "
+            "PDF-së; titujt dhe kufijtë e identifikueshëm të paragrafëve ruhen."
         )
     if filename.lower().endswith(".pdf"):
         warnings.append(
@@ -328,7 +343,7 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
         pictures=grouped,
         warnings=tuple(dict.fromkeys(warnings)),
         excluded_preamble=preamble,
-        source_text_modified=bool(removed_layout_count),
+        source_text_modified=bool(removed_layout_count or reflowed_count),
     )
 
 
