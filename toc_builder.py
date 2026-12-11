@@ -25,12 +25,12 @@ MAX_SECTIONS = 3000
 # as "Article 1 of Regulation ..." or references within recitals.
 ARTICLE_HEADING = re.compile(
     r"^(?:Article|Neni)\s+\d+[a-z]?(?:\s*[–-]\s*\d+[a-z]?)?"
-    r"\s*(?:\.|[–—:]\s*[^\n]{1,110})?\s*$",
+    r"\s*(?:\.|[–—:-]\s*[^\n]{1,110})?\s*$",
     flags=re.IGNORECASE,
 )
 ANNEX_HEADING = re.compile(
     r"^(?:Annex|Aneksi|Aneks)\s+(?:[IVXLCDM]+|\d+|[A-Z])"
-    r"\s*(?:\.|[–—:]\s*[^\n]{1,110})?\s*$",
+    r"\s*(?:\.|[–—:-]\s*[^\n]{1,110})?\s*$",
     flags=re.IGNORECASE,
 )
 
