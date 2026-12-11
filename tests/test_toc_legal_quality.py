@@ -101,8 +101,8 @@ class TocLegalQualityTests(unittest.TestCase):
             "(1) OJ L 123, 12.12.2023, p. 5.\n"
         )
         cleaned, removed = clean_eurlex_pdf_text(source)
-        self.assertEqual(len(removed), 2)
-        self.assertIn("(1) OJ L 123", cleaned)  # ambiguous footnote retained
+        self.assertEqual(len(removed), 3)
+        self.assertNotIn("(1) OJ L 123", cleaned)  # complete OJ citation excluded
         parts = split_provisions(cleaned)
         self.assertEqual(
             [p.reference for p in parts],
