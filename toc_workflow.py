@@ -31,6 +31,11 @@ _TOC_IMPORT_MESSAGES = {
         "PDF has no selectable text (possibly scanned). Use a text-based "
         "EUR-Lex PDF or DOCX; scanned documents are not supported."
     ),
+    "pdf_unreadable_pages": (
+        "The PDF contains at least one page without readable text, "
+        "possibly an image-only annex or a scanned page. ALBA will not "
+        "silently omit those pages. Try an EUR-Lex DOCX or text-based PDF."
+    ),
     "source_read": "The Word/PDF file could not be opened as a supported document.",
     "source_limit": (
         "The document exceeds ALBA's current page, file-size or text limits. "
@@ -110,6 +115,32 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
         filename, data, public_legal=True, max_chars=240000,
     )
     if checked.blocked:
+        if checked.reason in {"too_much_text", "file_size"}:
+            raise TocImportError("source_limit")
+        if checked.reason == "uninspectable_file":
+            if filename.lower().endswith(".pdf"):
+                # Diagnose unreadable pages without returning or disclosing
+                # any text from rejected material to the user or AI model.
+                try:
+                    from io import BytesIO
+                    from pypdf import PdfReader
+                    reader = PdfReader(BytesIO(data), strict=False)
+                    if reader.is_encrypted:
+                        raise TocImportError("pdf_read")
+                    readable = [
+                        bool((page.extract_text() or "").strip())
+                        for page in reader.pages
+                    ]
+                    if readable and not any(readable):
+                        raise TocImportError("pdf_scanned")
+                    if readable and not all(readable):
+                        raise TocImportError("pdf_unreadable_pages")
+                except TocImportError:
+                    raise
+                except Exception:
+                    pass
+                raise TocImportError("pdf_read")
+            raise TocImportError("source_read")
         raise ValueError(BLOCK_NOTICE_SQ)
     try:
         extracted = extract_document(filename, data)
@@ -127,6 +158,8 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
     try:
         all_units = split_toc_units(extracted.text)
     except (AssertionError, ValueError) as exc:
+        if "more than 750" in str(exc):
+            raise TocImportError("unit_limit") from exc
         raise TocImportError("structure") from exc
     # A Table of Concordance maps operative provisions, not the act's
     # preamble/recitals. Keep the extracted preamble available for audit,
