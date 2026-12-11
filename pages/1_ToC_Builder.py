@@ -11,6 +11,7 @@ import streamlit as st
 
 from toc_workflow import prepare_toc, export_word, TocImportError
 from toc_translation import translate_unit
+from toc_quality import TocQualityError
 from privacy_guard import BLOCK_NOTICE, scan_text_fields
 from ui_copy import friendly_error
 from ui_theme import apply_theme
@@ -156,6 +157,7 @@ if pending:
                     st.session_state["toc_single_checks"][unit.reference] = checks
                 except (ValueError, AssertionError) as exc:
                     st.session_state["toc_single_error"] = (
+                        str(exc) if isinstance(exc, TocQualityError) else
                         "U arrit kufiri i përkthimit në Cloudflare. "
                         "Puna e përfunduar mbetet në këtë sesion."
                         if "429" in str(exc) else friendly_error(exc, context="toc")
@@ -175,6 +177,10 @@ try:
     result = export_word(
         prepared, translations, output_language=output_language
     )
+except TocQualityError as exc:
+    st.error(str(exc))
+    st.caption("Eksporti Word u bllokua për të shmangur një draft me gabime të identifikueshme.")
+    st.stop()
 except (ValueError, AssertionError) as exc:
     st.error(friendly_error(exc, context="toc"))
     st.stop()
