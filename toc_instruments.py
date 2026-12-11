@@ -15,6 +15,7 @@ from io import BytesIO
 import re
 
 from pypdf import PdfReader, PdfWriter
+from pypdf.errors import PdfReadError
 
 
 @dataclass(frozen=True)
@@ -118,7 +119,7 @@ def identify_pdf_instruments(
                 is_draft=True,
             ),
         )
-    except (ValueError, KeyError, TypeError):
+    except (PdfReadError, ValueError, KeyError, TypeError):
         return ()
 
 
