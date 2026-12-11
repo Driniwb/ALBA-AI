@@ -20,14 +20,38 @@ MAX_PAGES = 180
 MAX_CHARS = 240_000
 MAX_SECTIONS = 3000
 
+# EUR-Lex PDF exports can combine Article/Annex numbering and a short
+# heading in one line. Accept only heading-like separators, not prose such
+# as "Article 1 of Regulation ..." or references within recitals.
 ARTICLE_HEADING = re.compile(
-    r"^(?:Article|Neni)\s+\d+[a-z]?(?:\s*[–-]\s*\d+[a-z]?)?\s*\.?\s*$",
+    r"^(?:Article|Neni)\s+\d+[a-z]?(?:\s*[–-]\s*\d+[a-z]?)?"
+    r"\s*(?:\.|[–—:]\s*[^\n]{1,110})?\s*$",
     flags=re.IGNORECASE,
 )
 ANNEX_HEADING = re.compile(
-    r"^(?:Annex|Aneksi|Aneks)\s+(?:[IVXLCDM]+|\d+|[A-Z])\s*\.?\s*$",
+    r"^(?:Annex|Aneksi|Aneks)\s+(?:[IVXLCDM]+|\d+|[A-Z])"
+    r"\s*(?:\.|[–—:]\s*[^\n]{1,110})?\s*$",
     flags=re.IGNORECASE,
 )
+
+_PDF_SPLIT_HEADING = re.compile(
+    r"(?im)^(?P<name>Article|Neni|ANNEX|ANEKSI|ANEKS)[ \t]*\n"
+    r"[ \t]*(?P<number>\d+[a-z]?|[IVXLCDM]+)[ \t]*(?=\n|$)"
+)
+
+
+def restore_pdf_split_headings(text: str) -> tuple[str, bool]:
+    """Merge only unequivocally split headings such as 'Article\\n1'.
+
+    This is a structural correction to PDF text extraction, never a legal
+    translation. All characters other than the extraction newline and
+    indentation between a heading keyword and its number are retained.
+    The caller discloses this correction to the user.
+    """
+    cleaned, count = _PDF_SPLIT_HEADING.subn(
+        lambda match: match.group("name") + " " + match.group("number"), text
+    )
+    return cleaned, bool(count)
 
 
 @dataclass(frozen=True)
@@ -95,6 +119,12 @@ def extract_document(filename: str, data: bytes) -> Extracted:
         except Exception as exc:
             raise ValueError("Unable to read the PDF's text layer.") from exc
         text = "\n\n".join(pages)
+        text, joined_headings = restore_pdf_split_headings(text)
+        if joined_headings:
+            warnings.append(
+                "An Article or Annex heading was split across PDF lines; "
+                "its heading word and number were rejoined. Review the source."
+            )
         warnings.append(
             "PDF extraction may alter line wrapping, ordering or footnotes. "
             "Verify the source text before using the table."
