@@ -74,8 +74,8 @@ class TocTemplateTests(unittest.TestCase):
         refs = [r.reference for r in result]
         self.assertEqual(
             refs,
-            ["1", "1.2", "1.2.a", "1.2.b",
-             "2", "2.2", "Neni 3"],
+            ["1.1", "1.2", "1.2.a", "1.2.b",
+             "2.1", "2.2", "Neni 3"],
         )
         self.assertEqual("\n".join(r.text for r in result), SYNTHETIC)
         self.assertEqual(len(first_n_articles(SYNTHETIC, 2)), 6)
