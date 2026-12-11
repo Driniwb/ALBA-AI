@@ -180,6 +180,34 @@ def normalise_pdf_display(text: str) -> str:
     cleaned = re.sub(r" {2,}", " ", cleaned)
     return cleaned.strip()
 
+
+# Publishing furniture is not part of an operative EU legal provision.
+# Do not automatically delete substantive or ambiguously marked footnotes.
+_EURLEX_LAYOUT_LINE = re.compile(
+    r"(?i)^\s*(?:"
+    r"Official Journal of the European Union"
+    r"|(?:EN|SQ)\s+Official Journal of the European Union"
+    r"|Official Journal of the European Union\s+(?:EN|SQ)"
+    r"|ELI:\s*https?://(?:eur-lex\.europa\.eu|data\.europa\.eu)/[^\s]+"
+    r")\s*$"
+)
+_ENACTING_FORMULA = re.compile(
+    r"(?i)\b(?:HAVE|HAS)\s+ADOPTED\s+THIS\s+DIRECTIVE\b"
+    r"|\b(?:KANË|KA)\s+MIRATUAR\s+KËTË\s+DIREKTIVË\b"
+)
+
+
+def clean_eurlex_pdf_text(text: str) -> tuple[str, tuple[str, ...]]:
+    """Remove only unmistakable EUR-Lex page furniture, retaining an audit trail."""
+    kept, removed = [], []
+    for line in _clean_newlines(text).split("\n"):
+        stripped = line.strip()
+        if PDF_PAGE_MARKER.fullmatch(stripped) or _EURLEX_LAYOUT_LINE.fullmatch(stripped):
+            removed.append(line)
+        else:
+            kept.append(line)
+    return "\n".join(kept), tuple(removed)
+
 def split_provisions(text: str) -> list[Provision]:
     """Make Article/Annex rows, retaining preamble and all extracted text.
 
@@ -189,8 +217,18 @@ def split_provisions(text: str) -> list[Provision]:
     if not text.strip():
         raise ValueError("No text to structure.")
     lines = _clean_newlines(text).split("\n")
+    # Recitals and PDF contents pages can mention "Article 1" as a
+    # standalone line. If an enacting formula is present, ignore candidate
+    # headings before that point without deleting the original preamble.
+    enactings = list(_ENACTING_FORMULA.finditer(_clean_newlines(text)))
+    first_substantive_line = (
+        _clean_newlines(text)[:enactings[-1].end()].count("\n") + 1
+        if enactings else 0
+    )
     starts = []
     for i, line in enumerate(lines):
+        if i < first_substantive_line:
+            continue
         heading = line.strip()
         if ARTICLE_HEADING.fullmatch(heading) or ANNEX_HEADING.fullmatch(heading):
             starts.append((i, heading))
