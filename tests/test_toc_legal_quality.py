@@ -36,6 +36,20 @@ class TocLegalQualityTests(unittest.TestCase):
         self.assertEqual(app.radio[0].value, "English")
         self.assertEqual(len(app.get("file_uploader")), 1)
 
+    def test_full_analysis_upload_is_visible_before_eu_upload(self):
+        app = AppTest.from_file(
+            str(ROOT / "pages" / "1_ToC_Builder.py"), default_timeout=25
+        ).run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(len(app.get("file_uploader")), 1)
+        app.toggle(key="toc_full_mode").set_value(True).run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(len(app.get("file_uploader")), 2)
+        self.assertEqual(len(app.radio), 2)
+        app.toggle(key="toc_full_mode").set_value(False).run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(len(app.get("file_uploader")), 1)
+
     def test_known_legal_translation_mistakes_are_blocked(self):
         problems = [
             ("General provisions", "Provizionet e përgjithshme"),
