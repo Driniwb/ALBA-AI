@@ -134,6 +134,39 @@ class OneUploadTocTests(unittest.TestCase):
             translations[src.units[0].reference],
         )
 
+    def test_english_output_uses_english_article_and_annex_reference_labels(self):
+        en = (
+            "DIRECTIVE 2010/35/EU\n"
+            "Article 1\nPurpose\n"
+            "1. Member States shall adopt appropriate legal measures.\n"
+            "Article 2\nDefinitions\n"
+            "An unnumbered article shall still be included.\n"
+            "ANNEX I\nTechnical provisions\n"
+            "This Annex shall be part of this Directive."
+        )
+        source = prepare_toc("english_source.docx", as_docx(en))
+        self.assertEqual(source.units[1].reference, "Neni 2")
+        result = Document(BytesIO(export_word(source, output_language="en")))
+        refs = [row.cells[0].text for row in result.tables[0].rows[3:]]
+        self.assertEqual(refs, ["1", "Article 2", "ANNEX I"])
+        self.assertIn("An unnumbered article", result.tables[0].rows[4].cells[1].text)
+
+        # English template + translated Albanian annex gets an English ref.
+        albanian = (
+            "DIREKTIVA 2010/35/BE\n"
+            "Neni 1\nQëllimi\n"
+            "1. Shtetet Anëtare marrin masat e nevojshme sipas kësaj direktive.\n"
+            "ANEKSI I\nDispozita teknike\n"
+            "Kërkesat e këtij aneksi zbatohen nga autoritetet kompetente."
+        )
+        sq = prepare_toc("albanian_source.docx", as_docx(albanian))
+        translated = {unit.reference: "Sample English text with legal obligations."
+                      for unit in sq.units}
+        doc = Document(BytesIO(export_word(
+            sq, translated, output_language="en"
+        )))
+        self.assertEqual(doc.tables[0].rows[-1].cells[0].text, "Annex I")
+
     def test_filenames_do_not_create_fake_eu_directive_numbers(self):
         self.assertEqual(
             directive_title("CELEX_public_act.docx", "Article 1\nPurpose"),
