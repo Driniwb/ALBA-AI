@@ -7,7 +7,7 @@ from io import BytesIO
 import unittest
 
 from docx import Document
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen import canvas
 
 from toc_builder import ARTICLE_HEADING, ANNEX_HEADING, restore_pdf_split_headings
@@ -111,6 +111,49 @@ class EurlexPdfImportTests(unittest.TestCase):
             prepare_toc("duplicate.docx", word)
         self.assertEqual(ctx.exception.code, "duplicate_references")
         self.assertNotIn("The Member States shall act", str(ctx.exception))
+
+    def test_genuinely_blank_pdf_spacer_page_is_accepted(self):
+        first = synthetic_pdf([
+            "DIRECTIVE (EU) 2025/1001",
+            "The European Parliament and Council shall adopt these requirements.",
+            "Article 1", "Purpose", "1. Member States shall apply this Directive.",
+        ])
+        second = synthetic_pdf([
+            "Article 2", "Scope", "1. The competent authority shall act.",
+        ])
+        writer = PdfWriter()
+        writer.add_page(PdfReader(BytesIO(first)).pages[0])
+        writer.add_blank_page(width=595, height=842)
+        writer.add_page(PdfReader(BytesIO(second)).pages[0])
+        out = BytesIO()
+        writer.write(out)
+        prepared = prepare_toc("directive_with_blank_page.pdf", out.getvalue())
+        self.assertEqual(prepared.language, "en")
+        self.assertIn("1", [unit.reference for unit in prepared.units])
+        self.assertIn("2", [unit.reference for unit in prepared.units])
+        self.assertTrue(any("no extractable text" in str(note)
+                            for note in prepared.warnings))
+
+    def test_unreadable_vector_only_annex_page_is_not_silently_omitted(self):
+        first = synthetic_pdf([
+            "DIRECTIVE (EU) 2025/1001",
+            "The European Parliament and Council shall adopt these requirements.",
+            "Article 1", "Purpose", "1. Member States shall act.",
+        ])
+        graphic = BytesIO()
+        drawing = canvas.Canvas(graphic)
+        drawing.rect(40, 40, 100, 150, fill=0, stroke=1)
+        drawing.showPage()
+        drawing.save()
+        writer = PdfWriter()
+        writer.add_page(PdfReader(BytesIO(first)).pages[0])
+        writer.add_page(PdfReader(BytesIO(graphic.getvalue())).pages[0])
+        out = BytesIO()
+        writer.write(out)
+        with self.assertRaises(TocImportError) as caught:
+            prepare_toc("directive_with_unreadable_annex.pdf", out.getvalue())
+        self.assertEqual(caught.exception.code, "pdf_unreadable_pages")
+        self.assertIn("silently omit", str(caught.exception))
 
     def test_scanned_or_unreadable_pdf_has_separate_safe_diagnostics(self):
         out = BytesIO()
