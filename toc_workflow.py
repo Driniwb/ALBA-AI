@@ -30,6 +30,7 @@ class PreparedToc:
     units: tuple[Provision, ...]
     pictures: dict[str, list[tuple[int, SourcePicture]]]
     warnings: tuple[str, ...]
+    excluded_preamble: str = ""
 
 
 def directive_title(filename: str, text: str) -> str:
@@ -57,7 +58,16 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
     if checked.blocked:
         raise ValueError(BLOCK_NOTICE_SQ)
     extracted = extract_document(filename, data)
-    units = split_toc_units(extracted.text)
+    all_units = split_toc_units(extracted.text)
+    # A Table of Concordance maps operative provisions, not the act's
+    # preamble/recitals. Keep the extracted preamble available for audit,
+    # but never include or translate it as a table row.
+    preamble = (
+        all_units[0].text
+        if all_units and all_units[0].reference == "Introductory text / recitals"
+        else ""
+    )
+    units = [u for u in all_units if u.reference != "Introductory text / recitals"]
     if not units or len({u.reference for u in units}) != len(units):
         raise ValueError("Referencat e dispozitave nuk janë identifikuar në mënyrë unike.")
     if not any(re.match(r"^(?:Neni\s+)?\d", u.reference) for u in units):
@@ -74,9 +84,13 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
     grouped, omitted = group_pictures_by_unit(
         extracted.text, units, media,
     )
-    if omitted:
-        # A whole-directive export must never pretend to preserve all figures
-        # if some were not assigned to a source provision.
+    # Images within the intentionally excluded preamble are likewise omitted.
+    # Any image outside both the preamble and operative units is an error,
+    # rather than silently losing an operative figure.
+    preamble_images = sum(
+        picture.offset < len(preamble) for picture in media.pictures
+    )
+    if omitted != preamble_images:
         raise ValueError(
             "Disa figura nuk mund të lidhen me dispozitat e dokumentit. "
             "Rishiko formatin e burimit përpara eksportit."
@@ -85,6 +99,15 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
     if scan_text_fields(title, public_legal=True).blocked:
         raise ValueError(BLOCK_NOTICE_SQ)
     warnings = list(extracted.warnings) + list(media.warnings)
+    if preamble:
+        warnings.append(
+            "Preambula dhe konsideratat hyrëse janë përjashtuar nga "
+            "rreshtat e Tabelës së Përputhshmërisë."
+        )
+    if preamble_images:
+        warnings.append(
+            f"{preamble_images} figurë/a të pjesës hyrëse nuk përfshihen në tabelë."
+        )
     if pdf_extraction_flags(extracted.text):
         warnings.append("PDF-ja mund të përmbajë shënime faqesh ose ndarje fjalësh.")
     if checked.warning:
@@ -97,23 +120,34 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
         units=tuple(units),
         pictures=grouped,
         warnings=tuple(dict.fromkeys(warnings)),
+        excluded_preamble=preamble,
     )
 
 
-def export_word(prepared: PreparedToc, translations: dict[str, str] | None = None) -> bytes:
-    """Export the known seven-column Albanian template, no extra UI choices."""
-    if prepared.language == "en":
+def export_word(
+    prepared: PreparedToc, translations: dict[str, str] | None = None,
+    *, output_language: str = "sq",
+) -> bytes:
+    """Generate a seven-column ToC in Albanian or English.
+
+    The output language controls both the Word headings and the EU text.
+    When the source is in the same language, no model translation is needed.
+    """
+    if output_language not in {"sq", "en"}:
+        raise ValueError("Gjuha e tabelës duhet të jetë shqip ose anglisht.")
+    if prepared.language != output_language:
         if translations is None:
-            raise ValueError("Përkthimi në shqip nuk është përfunduar.")
+            raise ValueError("Përkthimi për gjuhën e zgjedhur nuk është përfunduar.")
         units = translated_provisions(list(prepared.units), translations)
     else:
         units = list(prepared.units)
     return create_toc_using_template(
-        built_in_blank_toc(), units, prepared.title,
+        built_in_blank_toc(language=output_language), units, prepared.title,
+        output_language=output_language,
         media_by_ref=prepared.pictures,
-        # English translations change text offsets; PDF extraction positions
-        # can also differ. Keep images within their original provision row.
+        # Translated text offsets do not correspond to original source.
         text_positions_valid=(
-            prepared.language == "sq" and prepared.filename.lower().endswith(".docx")
+            prepared.language == output_language
+            and prepared.filename.lower().endswith(".docx")
         ),
     )
