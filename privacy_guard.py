@@ -215,12 +215,38 @@ def _pdf_has_images(page) -> bool:
     return False
 
 
+def _is_genuinely_blank_pdf_page(page) -> bool:
+    """Recognise blank pages without accepting image-only or vector-only pages.
+
+    Only layout/state operators are allowed. Drawing, image and text-painting
+    operations require visible text screening or rejection. When in doubt,
+    this check fails closed rather than losing source material silently.
+    """
+    if _pdf_has_images(page):
+        return False
+    try:
+        from pypdf.generic import ContentStream
+        contents = page.get_contents()
+        if contents is None:
+            return True
+        ops = ContentStream(contents, page.pdf).operations
+        formatting_only = {
+            b"q", b"Q", b"cm", b"BT", b"ET", b"Tf", b"TL",
+            b"Tm", b"Td", b"TD", b"Tc", b"Tw", b"Tz", b"Tr",
+            b"Ts", b"rg", b"RG", b"g", b"G", b"k", b"K",
+            b"w", b"J", b"j", b"M", b"d", b"i",
+        }
+        return all(operator in formatting_only for _, operator in ops)
+    except Exception:
+        return False
+
+
 def _read_pdf(data: bytes, *, public_legal: bool = False) -> tuple[str, bool]:
     """Extract PDF text only. Graphics never reach the AI model.
 
     A public legal PDF may contain a logo, stamp or diagram. Its readable
     text is still extractable; clearly warn that images/figures are omitted.
-    Image-only, encrypted, textless pages are never accepted.
+    Image-only and unreadable-content pages remain rejected. Genuinely\n    blank spacer pages may be skipped only for public legal material.
     """
     from pypdf import PdfReader
     reader = PdfReader(BytesIO(data), strict=False)
@@ -237,9 +263,17 @@ def _read_pdf(data: bytes, *, public_legal: bool = False) -> tuple[str, bool]:
             raise ValueError("images_not_inspectable")
         text = page.extract_text() or ""
         if not text.strip():
+            # Some official legal PDFs contain genuinely empty spacer pages.
+            # Such pages have no text to screen and no graphics to preserve.
+            # A page containing unreadable images or vector content remains
+            # rejected, since it might contain legal text or personal data.
+            if public_legal and _is_genuinely_blank_pdf_page(page):
+                continue
             raise ValueError("textless_page")
         text_parts.append(text)
         has_images = has_images or contains_images
+    if not text_parts:
+        raise ValueError("all_pages_blank")
     return "\n\n".join(text_parts), has_images
 
 

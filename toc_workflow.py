@@ -20,6 +20,65 @@ from toc_translation import translated_provisions
 from toc_units import split_toc_units
 from privacy_guard import BLOCK_NOTICE_SQ, screen_upload, scan_text_fields
 
+# Fixed public error explanations. Never echo extracted legal text, filenames,
+# source fragments, internal paths, or parser exceptions to the browser.
+_TOC_IMPORT_MESSAGES = {
+    "pdf_read": (
+        "PDF could not be read. Download the text-based PDF or DOCX of the "
+        "individual legal act from EUR-Lex, then retry."
+    ),
+    "pdf_scanned": (
+        "PDF has no selectable text (possibly scanned). Use a text-based "
+        "EUR-Lex PDF or DOCX; scanned documents are not supported."
+    ),
+    "pdf_unreadable_pages": (
+        "The PDF contains at least one page without readable text, "
+        "possibly an image-only annex or a scanned page. ALBA will not "
+        "silently omit those pages. Try an EUR-Lex DOCX or text-based PDF."
+    ),
+    "source_read": "The Word/PDF file could not be opened as a supported document.",
+    "source_limit": (
+        "The document exceeds ALBA's current page, file-size or text limits. "
+        "Use the PDF/DOCX of the individual act, not an entire Official Journal issue."
+    ),
+    "article_not_found": (
+        "The document was read, but no standalone Article headings were found. "
+        "Check that you uploaded a directive with operative articles. "
+        "An EUR-Lex PDF or DOCX with selectable text is recommended."
+    ),
+    "duplicate_references": (
+        "The document was read, but article or paragraph references repeat "
+        "and the ToC cannot safely map them. Check for duplicate headings, "
+        "a table of contents or mixed acts in the PDF."
+    ),
+    "language_uncertain": (
+        "The text was extracted, but its language could not reliably be "
+        "identified as English or Albanian. Use a single-language legal act."
+    ),
+    "unit_limit": (
+        "The act contains more than 750 distinct ToC rows. A shorter "
+        "single-act document is required."
+    ),
+    "structure": (
+        "Article and paragraph boundaries could not be reconstructed "
+        "reliably from this file. Try the text-based EUR-Lex DOCX or PDF."
+    ),
+    "media": (
+        "The document contains images/figures that could not be associated "
+        "reliably with their provisions. Try a DOCX or review the source."
+    ),
+}
+
+
+class TocImportError(ValueError):
+    """A safe, actionable import error with no uploaded legal text inside."""
+
+    def __init__(self, code: str):
+        if code not in _TOC_IMPORT_MESSAGES:
+            raise ValueError("Unknown ToC import error code.")
+        self.code = code
+        super().__init__(_TOC_IMPORT_MESSAGES[code])
+
 
 @dataclass(frozen=True)
 class PreparedToc:
@@ -56,9 +115,52 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
         filename, data, public_legal=True, max_chars=240000,
     )
     if checked.blocked:
+        if checked.reason in {"too_much_text", "file_size"}:
+            raise TocImportError("source_limit")
+        if checked.reason == "uninspectable_file":
+            if filename.lower().endswith(".pdf"):
+                # Diagnose unreadable pages without returning or disclosing
+                # any text from rejected material to the user or AI model.
+                try:
+                    from io import BytesIO
+                    from pypdf import PdfReader
+                    reader = PdfReader(BytesIO(data), strict=False)
+                    if reader.is_encrypted:
+                        raise TocImportError("pdf_read")
+                    readable = [
+                        bool((page.extract_text() or "").strip())
+                        for page in reader.pages
+                    ]
+                    if readable and not any(readable):
+                        raise TocImportError("pdf_scanned")
+                    if readable and not all(readable):
+                        raise TocImportError("pdf_unreadable_pages")
+                except TocImportError:
+                    raise
+                except Exception:
+                    pass
+                raise TocImportError("pdf_read")
+            raise TocImportError("source_read")
         raise ValueError(BLOCK_NOTICE_SQ)
-    extracted = extract_document(filename, data)
-    all_units = split_toc_units(extracted.text)
+    try:
+        extracted = extract_document(filename, data)
+    except ValueError as exc:
+        reason = str(exc)
+        if "No extractable text" in reason:
+            raise TocImportError("pdf_scanned") from exc
+        if any(term in reason for term in (
+            "240,000-character", "180-page", "12 MB",
+        )):
+            raise TocImportError("source_limit") from exc
+        raise TocImportError(
+            "pdf_read" if filename.lower().endswith(".pdf") else "source_read"
+        ) from exc
+    try:
+        all_units = split_toc_units(extracted.text)
+    except (AssertionError, ValueError) as exc:
+        if "more than 750" in str(exc):
+            raise TocImportError("unit_limit") from exc
+        raise TocImportError("structure") from exc
     # A Table of Concordance maps operative provisions, not the act's
     # preamble/recitals. Keep the extracted preamble available for audit,
     # but never include or translate it as a table row.
@@ -68,22 +170,24 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
         else ""
     )
     units = [u for u in all_units if u.reference != "Introductory text / recitals"]
-    if not units or len({u.reference for u in units}) != len(units):
-        raise ValueError("Referencat e dispozitave nuk janë identifikuar në mënyrë unike.")
-    if not any(re.match(r"^(?:Neni\s+)?\d", u.reference) for u in units):
-        raise ValueError("Nenet e direktivës nuk u identifikuan nga dokumenti.")
+    if not units or not any(
+        re.match(r"^(?:Neni\s+)?\d", u.reference) for u in units
+    ):
+        raise TocImportError("article_not_found")
+    if len({u.reference for u in units}) != len(units):
+        raise TocImportError("duplicate_references")
     if len(units) > 750:
-        raise ValueError("Direktiva ka mbi 750 njësi; nuk mund të eksportohet e plotë.")
+        raise TocImportError("unit_limit")
     language = detect_toc_language(units)
     if language not in {"sq", "en"}:
-        raise ValueError(
-            "Gjuha e dokumentit nuk u identifikua me siguri. "
-            "Përdor një direktivë në shqip ose anglisht."
+        raise TocImportError("language_uncertain")
+    try:
+        media = extract_source_media(filename, data, extracted.text)
+        grouped, omitted = group_pictures_by_unit(
+            extracted.text, units, media,
         )
-    media = extract_source_media(filename, data, extracted.text)
-    grouped, omitted = group_pictures_by_unit(
-        extracted.text, units, media,
-    )
+    except (AssertionError, ValueError) as exc:
+        raise TocImportError("media") from exc
     # Images within the intentionally excluded preamble are likewise omitted.
     # Any image outside both the preamble and operative units is an error,
     # rather than silently losing an operative figure.
@@ -91,10 +195,7 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
         picture.offset < len(preamble) for picture in media.pictures
     )
     if omitted != preamble_images:
-        raise ValueError(
-            "Disa figura nuk mund të lidhen me dispozitat e dokumentit. "
-            "Rishiko formatin e burimit përpara eksportit."
-        )
+        raise TocImportError("media")
     title = directive_title(filename, extracted.text)
     if scan_text_fields(title, public_legal=True).blocked:
         raise ValueError(BLOCK_NOTICE_SQ)

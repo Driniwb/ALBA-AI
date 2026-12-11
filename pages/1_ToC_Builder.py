@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import streamlit as st
 
-from toc_workflow import prepare_toc, export_word
+from toc_workflow import prepare_toc, export_word, TocImportError
 from toc_translation import translate_unit
 from privacy_guard import BLOCK_NOTICE, scan_text_fields
 from ui_copy import friendly_error
@@ -39,6 +39,12 @@ file_id = hashlib.sha256(source.name.encode("utf-8") + b"\0" + file_bytes).hexdi
 if st.session_state.get("toc_prepared_source") != file_id:
     try:
         prepared_source = prepare_toc(source.name, file_bytes)
+    except TocImportError as exc:
+        # The message is a fixed, reviewed explanation, not an echo of the
+        # uploaded text, source file path or a raw parser exception.
+        st.error(str(exc))
+        st.caption("The document stays on this session until you choose an AI translation.")
+        st.stop()
     except (ValueError, AssertionError) as exc:
         st.error(friendly_error(exc, context="toc"))
         st.stop()
