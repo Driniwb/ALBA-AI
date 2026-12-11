@@ -11,7 +11,7 @@ from dataclasses import replace
 import streamlit as st
 
 from toc_workflow import prepare_toc, export_word, TocImportError
-from toc_analysis_ui import render_analysis
+from toc_analysis_ui import render_analysis, render_analysis_inputs
 from toc_instruments import identify_pdf_instruments, extract_pdf_instrument
 from privacy_guard import screen_upload
 from toc_translation import translate_unit
@@ -49,6 +49,7 @@ source = st.file_uploader(
     key="toc_source_file",
     help="Dokumenti duhet të jetë publik dhe të përmbajë tekst të lexueshëm.",
 )
+analysis_scope, national_files = render_analysis_inputs()
 if source is None:
     st.stop()
 
@@ -182,7 +183,8 @@ if prepared.language == output_language:
         type="primary",
         use_container_width=True,
     )
-    render_analysis(prepared, document, {}, output_language)
+    render_analysis(prepared, document, {}, output_language,
+                    scope=analysis_scope, files=national_files)
     st.stop()
 
 # English directives need an explicit user click to transmit public source
@@ -293,4 +295,5 @@ st.download_button(
     use_container_width=True,
 )
 
-render_analysis(prepared, result, translations, output_language)
+render_analysis(prepared, result, translations, output_language,
+                scope=analysis_scope, files=national_files)
