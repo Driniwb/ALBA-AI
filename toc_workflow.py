@@ -19,6 +19,7 @@ from toc_template import built_in_blank_toc, create_toc_using_template
 from toc_translation import translated_provisions
 from toc_quality import require_translation_quality
 from toc_units import split_toc_units
+from toc_instruments import identify_pdf_instruments
 from privacy_guard import BLOCK_NOTICE_SQ, screen_upload, scan_text_fields
 
 # Fixed public error explanations. Never echo extracted legal text, filenames,
@@ -51,6 +52,11 @@ _TOC_IMPORT_MESSAGES = {
         "The document was read, but article or paragraph references repeat "
         "and the ToC cannot safely map them. Check for duplicate headings, "
         "a table of contents or mixed acts in the PDF."
+    ),
+    "multiple_instruments": (
+        "The PDF contains a Council Decision and a separate attached DRAFT "
+        "decision with independent article numbering. Select one instrument "
+        "in the ToC Builder before continuing. They cannot be merged safely."
     ),
     "language_uncertain": (
         "The text was extracted, but its language could not reliably be "
@@ -157,6 +163,13 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
         raise TocImportError(
             "pdf_read" if filename.lower().endswith(".pdf") else "source_read"
         ) from exc
+    # A Council Decision may attach an entirely separate, not-yet-adopted
+    # draft decision. Their Article 1 / Article 2 headings are legitimately
+    # repeated; a ToC must first select one instrument, never merge them.
+    if filename.lower().endswith(".pdf") and identify_pdf_instruments(
+        filename, data
+    ):
+        raise TocImportError("multiple_instruments")
     try:
         all_units = split_toc_units(extracted.text)
     except (AssertionError, ValueError) as exc:
