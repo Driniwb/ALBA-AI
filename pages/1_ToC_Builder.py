@@ -7,9 +7,12 @@ the uploaded directive and selected output language differ.
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 import streamlit as st
 
 from toc_workflow import prepare_toc, export_word, TocImportError
+from toc_instruments import identify_pdf_instruments, extract_pdf_instrument
+from privacy_guard import screen_upload
 from toc_translation import translate_unit
 from toc_quality import TocQualityError
 from privacy_guard import BLOCK_NOTICE, scan_text_fields
@@ -20,8 +23,8 @@ st.set_page_config(page_title="ALBA | ToC Builder", page_icon="📄", layout="wi
 apply_theme("TOC")
 st.title("ToC Builder")
 st.caption(
-    "Ngarko direktivën në PDF ose Word. Përzgjidh gjuhën e Tabelës së "
-    "Përputhshmërisë (shqip ose anglisht). Preambula nuk futet në tabelë."
+    "Ngarko një akt të BE-së (direktivë, rregullore ose vendim) në PDF ose Word. "
+    "Përzgjidh gjuhën e ToC. Preambula nuk futet në tabelë."
 )
 
 # Select the Word output language BEFORE any upload or processing.
@@ -40,7 +43,7 @@ st.caption(
 )
 
 source = st.file_uploader(
-    "Ngarko direktivën",
+    "Ngarko aktin e BE-së",
     type=["pdf", "docx"],
     key="toc_source_file",
     help="Dokumenti duhet të jetë publik dhe të përmbajë tekst të lexueshëm.",
@@ -51,10 +54,78 @@ if source is None:
 # The same full directive is reused across automatic translation reruns.
 # Cache only within this user's session, not in a server-wide data cache.
 file_bytes = source.getvalue()
-file_id = hashlib.sha256(source.name.encode("utf-8") + b"\0" + file_bytes).hexdigest()[:24]
+original_id = hashlib.sha256(
+    source.name.encode("utf-8") + b"\0" + file_bytes
+).hexdigest()[:24]
+chosen_instrument = None
+instrument_options = ()
+if source.name.lower().endswith(".pdf"):
+    # Never parse public-document content for UI selection before the
+    # privacy/file-size screening used for the regular import workflow.
+    preflight = screen_upload(
+        source.name, file_bytes, public_legal=True, max_chars=240000,
+    )
+    if not preflight.blocked:
+        instrument_options = identify_pdf_instruments(source.name, file_bytes)
+
+if instrument_options:
+    st.info(
+        "Ky PDF përmban një Vendim të Këshillit të BE-së dhe një "
+        "projektvendim të veçantë të bashkëlidhur. Nenet 1 dhe 2 "
+        "përsëriten ligjërisht sepse u përkasin dy akteve të ndryshme."
+    )
+    if st.session_state.get("toc_source_original_id") != original_id:
+        st.session_state["toc_source_original_id"] = original_id
+        st.session_state["toc_instrument_choice"] = ""
+    instrument_by_key = {
+        option.key: option for option in instrument_options
+    }
+    selected_key = st.selectbox(
+        "Cilin akt dëshiron të vendosësh në tabelën e përputhshmërisë?",
+        [""] + list(instrument_by_key),
+        format_func=lambda value: (
+            "— Përzgjidh aktin —" if not value
+            else instrument_by_key[value].label
+        ),
+        key="toc_instrument_choice",
+    )
+    if not selected_key:
+        st.caption(
+            "Duhet një përzgjedhje e shprehur: ALBA nuk mund të bashkojë "
+            "numërtimin e dy akteve dhe nuk vendos vetë në vendin tënd."
+        )
+        st.stop()
+    chosen_instrument = instrument_by_key[selected_key]
+    if chosen_instrument.is_draft:
+        st.warning(
+            "DRAFT: ky është projektvendimi i bashkëlidhur me Vendimin "
+            "e Këshillit të BE-së, jo një vendim i miratuar i Këshillit "
+            "të Stabilizim-Asociimit. Rezultati është draft teknik."
+        )
+    file_bytes = extract_pdf_instrument(
+        source.name, file_bytes, chosen_instrument,
+    )
+
+file_id = hashlib.sha256(
+    source.name.encode("utf-8") + b"\0" + file_bytes
+).hexdigest()[:24]
 if st.session_state.get("toc_prepared_source") != file_id:
     try:
         prepared_source = prepare_toc(source.name, file_bytes)
+        if chosen_instrument is not None:
+            prepared_source = replace(
+                prepared_source,
+                title=chosen_instrument.title,
+                warnings=prepared_source.warnings + (
+                    "Ky dokument është përzgjedhur si akt i veçantë "
+                    "nga një PDF që përmban më shumë se një akt.",
+                ) + (
+                    (
+                        "DRAFT: Projektvendimi i bashkëlidhur nuk "
+                        "është konfirmuar si akt i miratuar.",
+                    ) if chosen_instrument.is_draft else ()
+                ),
+            )
     except TocImportError as exc:
         # The message is a fixed, reviewed explanation, not an echo of the
         # uploaded text, source file path or a raw parser exception.

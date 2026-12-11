@@ -48,7 +48,7 @@ class EnglishInterfaceTests(unittest.TestCase):
         self.assertEqual(toc.count("st.file_uploader("), 1)
         self.assertNotIn("st.text_input(", toc)
         self.assertNotIn("st.number_input(", toc)
-        self.assertNotIn("st.selectbox(", toc)
+        self.assertEqual(toc.count("st.selectbox("), 1)  # mixed-act selection only
         self.assertNotIn("template = st.file_uploader", toc)
 
     def test_all_format_display_names_are_english(self):

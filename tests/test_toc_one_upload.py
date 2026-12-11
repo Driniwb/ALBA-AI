@@ -189,7 +189,7 @@ class OneUploadTocTests(unittest.TestCase):
         code = (ROOT / "pages" / "1_ToC_Builder.py").read_text(encoding="utf-8")
         self.assertEqual(code.count("st.file_uploader("), 1)
         self.assertNotIn("st.number_input(", code)
-        self.assertNotIn("st.selectbox(", code)
+        self.assertEqual(code.count("st.selectbox("), 1)  # mixed-act selection only
         self.assertNotIn("st.checkbox(", code)
         self.assertNotIn("st.text_input(", code)
         self.assertIn("Krijo ToC në Word", code)
