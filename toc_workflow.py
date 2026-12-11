@@ -126,10 +126,10 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
 
 def _english_reference(reference: str) -> str:
     """Use English labels for unnumbered article/annex references in Word."""
-    article = re.fullmatch(r"Neni\\s+(\\d+[a-z]?)", reference, re.I)
+    article = re.fullmatch(r"Neni\s+(\d+[a-z]?)", reference, re.I)
     if article:
         return "Article " + article.group(1)
-    annex = re.fullmatch(r"(?:ANEKSI|ANEKS)\\s+([IVXLCDM]+|\\d+)", reference, re.I)
+    annex = re.fullmatch(r"(?:ANEKSI|ANEKS)\s+([IVXLCDM]+|\d+)", reference, re.I)
     if annex:
         return "Annex " + annex.group(1)
     return reference
