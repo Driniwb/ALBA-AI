@@ -7,11 +7,12 @@ the uploaded directive and selected output language differ.
 from __future__ import annotations
 
 import hashlib
+import importlib
+import inspect
 from dataclasses import replace
 import streamlit as st
 
 from toc_workflow import prepare_toc, export_word, TocImportError
-from toc_analysis_ui import render_analysis, render_analysis_inputs
 from toc_instruments import identify_pdf_instruments, extract_pdf_instrument
 from privacy_guard import screen_upload
 from toc_translation import translate_unit
@@ -49,7 +50,45 @@ source = st.file_uploader(
     key="toc_source_file",
     help="Dokumenti duhet të jetë publik dhe të përmbajë tekst të lexueshëm.",
 )
-analysis_scope, national_files = render_analysis_inputs()
+# Streamlit hot reload can retain an earlier helper module in sys.modules.
+# Refresh a stale interface, but never let the optional analysis break Basic ToC.
+def _load_analysis_ui():
+    module = importlib.import_module("toc_analysis_ui")
+    def compatible(value):
+        return (
+            callable(getattr(value, "render_analysis_inputs", None))
+            and callable(getattr(value, "render_analysis", None))
+            and {"scope", "files"}.issubset(
+                inspect.signature(value.render_analysis).parameters
+            )
+        )
+    if not compatible(module):
+        importlib.invalidate_caches()
+        module = importlib.reload(module)
+    if not compatible(module):
+        raise ImportError("Incompatible Full ToC interface")
+    return module
+
+
+analysis_ui = None
+analysis_scope, national_files = None, []
+try:
+    analysis_ui = _load_analysis_ui()
+except (ImportError, AttributeError, TypeError, ValueError):
+    st.warning(
+        "Moduli Full ToC nuk u ngarkua. ToC bazë mbetet funksionale. "
+        "Rihap aplikacionin pas përditësimit."
+    )
+if analysis_ui is not None:
+    analysis_scope, national_files = analysis_ui.render_analysis_inputs()
+
+def render_optional_analysis(prepared, word, translations, output_language):
+    if analysis_ui is None or analysis_scope is None:
+        return
+    analysis_ui.render_analysis(
+        prepared, word, translations, output_language,
+        scope=analysis_scope, files=national_files,
+    )
 if source is None:
     st.stop()
 
@@ -183,8 +222,7 @@ if prepared.language == output_language:
         type="primary",
         use_container_width=True,
     )
-    render_analysis(prepared, document, {}, output_language,
-                    scope=analysis_scope, files=national_files)
+    render_optional_analysis(prepared, document, {}, output_language)
     st.stop()
 
 # English directives need an explicit user click to transmit public source
@@ -295,5 +333,4 @@ st.download_button(
     use_container_width=True,
 )
 
-render_analysis(prepared, result, translations, output_language,
-                scope=analysis_scope, files=national_files)
+render_optional_analysis(prepared, result, translations, output_language)
