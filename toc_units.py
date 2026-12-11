@@ -14,6 +14,12 @@ PARAGRAPH = re.compile(
     r"^\s*(?:(\d{1,3})\.(?!\d)|\((\d{1,3})\))(?=\s|$)"
 )
 LETTER = re.compile(r"^\s*\(([a-z])\)(?=\s|$)", re.IGNORECASE)
+# Official Journal citation footnotes often start with '(1) OJ L ...'.
+# They are NOT legislative paragraphs even when they look numbered.
+_OJ_CITATION_FOOTNOTE = re.compile(
+    r"^\s*\(\d{1,3}\)\s+OJ\s+[LC]\b", re.IGNORECASE
+)
+
 ARTICLE_NUM = re.compile(r"^(?:Article|Neni)\s+(\d+[a-z]?)\b", re.I)
 ANNEX_NUM = re.compile(r"^(?:ANNEX|ANEKSI|ANEKS)\s+([IVXLCDM]+|\d+)\b", re.I)
 MAX_SELECTED_ARTICLES = 120
@@ -40,6 +46,11 @@ def split_toc_units(text: str) -> list[Provision]:
         markers: list[tuple[int, str]] = []
         active_paragraph: str | None = None
         for i, line in enumerate(lines[1:], 1):
+            if _OJ_CITATION_FOOTNOTE.match(line):
+                # Preserve the citation in the source unit for audit; the
+                # conservative PDF cleaning stage may exclude the complete
+                # bibliographic line from the exported legal text.
+                continue
             pm = PARAGRAPH.match(line)
             lm = LETTER.match(line)
             if pm:
