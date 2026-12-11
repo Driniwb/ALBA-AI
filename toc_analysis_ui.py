@@ -5,19 +5,32 @@ import streamlit as st
 from toc_analysis import national_evidence, analyse_unit, export_analysis
 from privacy_guard import scan_text_fields
 
-def render_analysis(prepared, blank_word, translations, output_language):
-    st.divider()
-    st.subheader("Full ToC Analysis — analizë juridike paraprake")
-    st.caption("Opsionale: plotëso kolonat 3–7 duke përdorur vetëm aktet kombëtare të ngarkuara.")
+def render_analysis_inputs():
+    """Show national uploads before any EU import or translation can stop the page."""
+    full = st.toggle("Full ToC Analysis — analizë e plotë juridike",
+        value=False,key="toc_full_mode")
+    st.caption("Aktivizo për të plotësuar të shtatë kolonat. Pa aktivizim, krijohet vetëm ana e BE-së.")
+    if not full:
+        return None, []
     scope=st.radio("Objekti i analizës",[
         "Legjislacioni në fuqi",
         "Projektakt",
         "Kuadri i propozuar pas integrimit të ndryshimeve",
     ],key="toc_legal_scope")
     if scope.startswith("Kuadri"):
-        st.info("Ngarko tekstin e plotë të aktit bazë me ndryshimet e integruara, jo vetëm projektaktin ndryshues. ALBA nuk konsolidon automatikisht ligjet.")
+        st.info("Ngarko tekstin e plotë të aktit bazë me ndryshimet e integruara.")
     files=st.file_uploader("Ngarko aktet kombëtare (PDF ose Word)",
-        type=["pdf","docx"],accept_multiple_files=True,key="toc_national_files")
+        type=["pdf","docx"],accept_multiple_files=True,key="toc_national_files",
+        help="Ngarko një ose disa akte shqiptare; analiza përdor vetëm dokumentet e ngarkuara.")
+    return scope, files
+
+
+def render_analysis(prepared, blank_word, translations, output_language, *, scope, files):
+    if scope is None:
+        return
+    st.divider()
+    st.subheader("Full ToC Analysis — analizë juridike paraprake")
+    st.caption("Plotësimi i kolonave 3–7 nga aktet kombëtare të ngarkuara.")
     if not files:
         return
     if len(files)>12:
