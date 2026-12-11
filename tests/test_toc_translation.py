@@ -88,11 +88,11 @@ class TranslationChecks(unittest.TestCase):
 
             def json(self):
                 return {"success": True, "result": {"response": (
-                    "Article 1\\n1. Member States may take measures under Article 2."
+                    "Article 1\n1. Member States may take measures under Article 2."
                 )}}
 
         unit = Provision(
-            "1", "Neni 1\\n1. Shtetet Anëtare mund të marrin masa sipas nenit 2."
+            "1", "Neni 1\n1. Shtetet Anëtare mund të marrin masa sipas nenit 2."
         )
 
         def fake_post(url, **kwargs):
@@ -123,14 +123,14 @@ class TranslationChecks(unittest.TestCase):
         self.assertIn("Fully aligned", doc.tables[0].rows[0].cells[2].text)
         word = create_toc_using_template(
             template,
-            [Provision("1", "Article 1\\n1. Synthetic sample.")],
+            [Provision("1", "Article 1\n1. Synthetic sample.")],
             "Directive TEST",
             output_language="en",
         )
         result = Document(BytesIO(word))
         self.assertIn("Table of Concordance", result.paragraphs[0].text)
         self.assertEqual(result.tables[0].rows[3].cells[1].text,
-                         "Article 1\\n1. Synthetic sample.")
+                         "Article 1\n1. Synthetic sample.")
         self.assertTrue(all(not result.tables[0].rows[3].cells[i].text
                             for i in range(2, 7)))
 
