@@ -11,6 +11,7 @@ from dataclasses import replace
 import streamlit as st
 
 from toc_workflow import prepare_toc, export_word, TocImportError
+from toc_analysis_ui import render_analysis
 from toc_instruments import identify_pdf_instruments, extract_pdf_instrument
 from privacy_guard import screen_upload
 from toc_translation import translate_unit
@@ -181,6 +182,7 @@ if prepared.language == output_language:
         type="primary",
         use_container_width=True,
     )
+    render_analysis(prepared, document, {}, output_language)
     st.stop()
 
 # English directives need an explicit user click to transmit public source
@@ -290,3 +292,5 @@ st.download_button(
     type="primary",
     use_container_width=True,
 )
+
+render_analysis(prepared, result, translations, output_language)
