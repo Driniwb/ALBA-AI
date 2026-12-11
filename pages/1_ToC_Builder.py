@@ -144,6 +144,18 @@ st.write(
     f"Burimi: {'Shqip' if prepared.language == 'sq' else 'English'} · "
     f"{len(prepared.units)} njësi operative"
 )
+# Identity uncertainty must be visible rather than hidden in the notes.
+if any(note.startswith("Identiteti i aktit nuk u konfirmua")
+       for note in prepared.warnings) and chosen_instrument is None:
+    st.warning(
+        "Numri i aktit nuk u konfirmua nga titulli i dokumentit. "
+        "Shfaqet emri i skedarit, jo një numër i marrë nga citimet. "
+        "Kontrolloni dokumentin origjinal."
+    )
+st.caption(
+    "Numri i njësive operative tregon rreshtat e ToC "
+    "(nenet, paragrafët, pikat dhe anekset), jo numrin e neneve."
+)
 if prepared.excluded_preamble:
     st.caption("Preambula / recitals përjashtohen nga ToC; nenet dhe anekset përfshihen.")
 if prepared.warnings:
