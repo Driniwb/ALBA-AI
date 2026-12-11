@@ -188,6 +188,10 @@ _EURLEX_LAYOUT_LINE = re.compile(
     r"Official Journal of the European Union"
     r"|(?:EN|SQ)\s+Official Journal of the European Union"
     r"|Official Journal of the European Union\s+(?:EN|SQ)"
+    r"|(?:EN\s+)?\d{1,2}\.\d{1,2}\.\d{4}\s+(?:EN\s+)?"
+    r"Official Journal of the European Union\s+L\s+\d+/\d+"
+    r"|L\s+\d+/\d+\s+(?:EN\s+)?Official Journal of the European Union"
+    r"\s+\d{1,2}\.\d{1,2}\.\d{4}"
     r"|ELI:\s*https?://(?:eur-lex\.europa\.eu|data\.europa\.eu)/[^\s]+"
     r")\s*$"
 )
@@ -195,12 +199,12 @@ _EURLEX_LAYOUT_LINE = re.compile(
 # Article's numbered paragraph. Short/ambiguous notes remain in the source
 # and are never deleted by this rule.
 _OJ_BIBLIOGRAPHY_LINE = re.compile(
-    r"(?i)^\s*\(\d{1,3}\)\s+OJ\s+[LC]\s+"
+    r"(?i)^\s*\(\s*\d{1,3}\s*\)\s+OJ\s+[LC]\s+"
     r"[A-Z0-9/–—., \t]+,\s*\d{1,2}\.\d{1,2}\.\d{4},\s*p\.\s*\d+[.\s]*$"
 )
 _ENACTING_FORMULA = re.compile(
-    r"(?i)\b(?:HAVE|HAS)\s+ADOPTED\s+THIS\s+DIRECTIVE\b"
-    r"|\b(?:KANË|KA)\s+MIRATUAR\s+KËTË\s+DIREKTIVË\b"
+    r"(?i)\b(?:HAVE|HAS)\s+ADOPTED\s+THIS\s+(?:DIRECTIVE|DECISION|REGULATION)\b"
+    r"|\b(?:KANË|KA)\s+MIRATUAR\s+KËTË\s+(?:DIREKTIVË|VENDIM|RREGULLORE)\b"
 )
 
 
