@@ -42,6 +42,63 @@ class TocAnalysisTests(unittest.TestCase):
         self.assertEqual(table.rows[4].cells[5].text,"")
         self.assertIn("verifikim",table.rows[4].cells[6].text)
 
+    def test_uploaded_docs_only_end_to_end(self):
+        from toc_analysis import national_evidence
+        from toc_workflow import prepare_toc, export_word
+        from unittest.mock import patch
+        import json
+
+        def docx(text):
+            doc=Document()
+            for line in text.split("\n"):
+                doc.add_paragraph(line)
+            out=BytesIO()
+            doc.save(out)
+            return out.getvalue()
+
+        eu=prepare_toc("synthetic-eu.docx",docx(
+            "DIREKTIVA (BE) 2025/999\n"
+            "Neni 1\nDetyrimet\n"
+            "1. Autoriteti kompetent kontrollon respektimin e kërkesave dhe publikon raportin.\n"
+            "Neni 2\nSanksionet\n"
+            "1. Shtetet Anëtare parashikojnë sanksione efektive dhe proporcionale."
+        ))
+        evidence=national_evidence("a.docx",docx(
+            "LIGJ TEST A\nNeni 4\nKontrolli\n"
+            "1. Autoriteti kompetent kontrollon respektimin e kërkesave."
+        ),"Ligj test A (synthetic)",1)
+        evidence+=national_evidence("b.docx",docx(
+            "LIGJ TEST B\nNeni 7\nRaportimi\n"
+            "1. Autoriteti kompetent publikon raportin."
+        ),"Ligj test B (synthetic)",2)
+
+        class Response:
+            status_code=200
+            def __init__(self, result): self.result=result
+            def json(self): return {"result":{"response":json.dumps(self.result)}}
+
+        def post(url, **kwargs):
+            self.assertIn("api.cloudflare.com/",url)
+            context=json.loads(kwargs["json"]["messages"][1]["content"].split("\nDRAFT TO CHALLENGE:")[0])
+            self.assertEqual({e["id"] for e in context["candidates"]},{"D1U1","D2U1"})
+            if context["eu_reference"]=="1.1":
+                return Response({"ids":["D1U1","D2U1"],"status":"F","comment":"—"})
+            return Response({"ids":[],"status":"N","comment":"Mungojnë sanksionet."})
+
+        # No network calls or external source replacement. The AI is mocked.
+        with patch("requests.get",side_effect=AssertionError("Unexpected external source lookup")):
+            findings={u.reference:analyse_unit(u,"",evidence,account="test",token="test",
+                scope="Legjislacioni në fuqi",corpus_confirmed=False,post=post)
+                for u in eu.units}
+            result=export_analysis(export_word(eu,output_language="sq"),
+                eu.units,findings,evidence,scope="Legjislacioni në fuqi",language="sq")
+        table=Document(BytesIO(result)).tables[0]
+        self.assertEqual(len(table.rows),5)
+        self.assertEqual(table.rows[3].cells[5].text,"F")
+        self.assertEqual(table.rows[3].cells[4].text,"\n\n".join(e.text for e in evidence))
+        self.assertEqual(table.rows[4].cells[5].text,"")
+        self.assertIn("verifikim",table.rows[4].cells[6].text)
+
     def test_candidate_limit_is_not_complete_corpus(self):
         large=[Evidence(f"D1U{i}","Law","1",f"Provision {i}","file") for i in range(50)]
         selected,complete=candidates_for(self.units[0],"",large)
