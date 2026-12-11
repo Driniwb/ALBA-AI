@@ -124,6 +124,17 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
     )
 
 
+def _english_reference(reference: str) -> str:
+    """Use English labels for unnumbered article/annex references in Word."""
+    article = re.fullmatch(r"Neni\\s+(\\d+[a-z]?)", reference, re.I)
+    if article:
+        return "Article " + article.group(1)
+    annex = re.fullmatch(r"(?:ANEKSI|ANEKS)\\s+([IVXLCDM]+|\\d+)", reference, re.I)
+    if annex:
+        return "Annex " + annex.group(1)
+    return reference
+
+
 def export_word(
     prepared: PreparedToc, translations: dict[str, str] | None = None,
     *, output_language: str = "sq",
@@ -141,10 +152,27 @@ def export_word(
         units = translated_provisions(list(prepared.units), translations)
     else:
         units = list(prepared.units)
+
+    images_by_reference = prepared.pictures
+    if output_language == "en":
+        original_to_english = {
+            unit.reference: _english_reference(unit.reference)
+            for unit in units
+        }
+        if len(set(original_to_english.values())) != len(units):
+            raise ValueError("English provision references are not unique.")
+        units = [
+            Provision(original_to_english[unit.reference], unit.text)
+            for unit in units
+        ]
+        images_by_reference = {
+            original_to_english.get(ref, ref): value
+            for ref, value in prepared.pictures.items()
+        }
     return create_toc_using_template(
         built_in_blank_toc(language=output_language), units, prepared.title,
         output_language=output_language,
-        media_by_ref=prepared.pictures,
+        media_by_ref=images_by_reference,
         # Translated text offsets do not correspond to original source.
         text_positions_valid=(
             prepared.language == output_language
