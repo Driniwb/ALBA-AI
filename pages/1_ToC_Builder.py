@@ -1,9 +1,8 @@
-"""ALBA ToC Builder: one directive upload, one Word Table of Concordance.
+"""ALBA ToC Builder: one directive upload, bilingual Word Table of Concordance.
 
-The standard seven-column format is built in. An Albanian source can be
-downloaded directly; an English source is translated literally to Albanian
-after one explicit Generate click. All provisions are handled automatically
-within resource limits. Translation progress resumes in the same session.
+The seven-column format is available in Albanian and English. Preambles
+and recitals are not mapped as table rows. AI translation is used only when
+the uploaded directive and selected output language differ.
 """
 from __future__ import annotations
 
@@ -19,7 +18,10 @@ from ui_theme import apply_theme
 st.set_page_config(page_title="ALBA | ToC Builder", page_icon="📄", layout="wide")
 apply_theme("TOC")
 st.title("ToC Builder")
-st.caption("Ngarko direktivën në PDF ose Word. ALBA krijon Tabelën e Përputhshmërisë në Word.")
+st.caption(
+    "Ngarko direktivën në PDF ose Word. Përzgjidh gjuhën e Tabelës së "
+    "Përputhshmërisë (shqip ose anglisht). Preambula nuk futet në tabelë."
+)
 
 source = st.file_uploader(
     "Ngarko direktivën",
@@ -46,25 +48,37 @@ prepared = st.session_state["toc_prepared_data"]
 
 st.write(
     f"**{prepared.title}** · "
-    f"{'Shqip' if prepared.language == 'sq' else 'Anglisht → Shqip'} · "
-    f"{len(prepared.units)} njësi"
+    f"Burimi: {'Shqip' if prepared.language == 'sq' else 'English'} · "
+    f"{len(prepared.units)} njësi operative"
 )
+output_choice = st.radio(
+    "Gjuha e tabelës së përputhshmërisë",
+    options=["Shqip", "English"],
+    horizontal=True,
+    key="toc_output_language",
+)
+output_language = "sq" if output_choice == "Shqip" else "en"
+if prepared.excluded_preamble:
+    st.caption("Preambula / recitals përjashtohen nga ToC; nenet dhe anekset përfshihen.")
 if prepared.warnings:
     with st.expander("Shënime për dokumentin"):
         for note in prepared.warnings:
             st.write(note)
 
-if prepared.language == "sq":
-    # No AI service is needed when the source is already in Albanian.
+if prepared.language == output_language:
+    # Direct copy in the requested output language: no AI needed.
     try:
-        document = export_word(prepared)
+        document = export_word(prepared, output_language=output_language)
     except (ValueError, AssertionError) as exc:
         st.error(friendly_error(exc, context="toc"))
         st.stop()
     st.download_button(
         "Shkarko ToC në Word (.docx)",
         data=document,
-        file_name="ALBA_ToC_Tabela_e_Perputhshmerise.docx",
+        file_name=(
+            "ALBA_Table_of_Concordance_EN.docx" if output_language == "en"
+            else "ALBA_ToC_Tabela_e_Perputhshmerise.docx"
+        ),
         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         type="primary",
         use_container_width=True,
@@ -86,8 +100,9 @@ if not account_id or not api_token:
     st.error("Përkthimi AI nuk është i konfiguruar në ALBA.")
     st.stop()
 
-if st.session_state.get("toc_single_source_id") != prepared.source_id:
-    st.session_state["toc_single_source_id"] = prepared.source_id
+selected_translation = (prepared.source_id, output_language)
+if st.session_state.get("toc_single_source_id") != selected_translation:
+    st.session_state["toc_single_source_id"] = selected_translation
     st.session_state["toc_single_translations"] = {}
     st.session_state["toc_single_running"] = False
     st.session_state["toc_single_error"] = None
@@ -98,7 +113,10 @@ pending = [unit for unit in prepared.units if not translations.get(unit.referenc
 done = len(prepared.units) - len(pending)
 
 if pending:
-    st.progress(done / len(prepared.units), text=f"Përkthyer {done} nga {len(prepared.units)} njësi")
+    st.progress(
+        done / len(prepared.units),
+        text=f"Përkthyer {done} nga {len(prepared.units)} njësi në {output_choice}",
+    )
     if not st.session_state["toc_single_running"]:
         if st.session_state.get("toc_single_error"):
             st.error(st.session_state["toc_single_error"])
@@ -111,11 +129,12 @@ if pending:
     if st.session_state["toc_single_running"]:
         # One click starts the whole conversion. Short batches permit UI
         # updates and retaining successfully translated units across reruns.
-        with st.spinner("Po përkthehet direktiva në shqip…"):
+        with st.spinner(f"Po përkthehet direktiva në {output_choice}…"):
             for unit in pending[:3]:
                 try:
                     result, checks = translate_unit(
                         unit, account_id=account_id, api_token=api_token,
+                        target_language=output_language,
                     )
                     if scan_text_fields(result, public_legal=True).blocked:
                         raise ValueError(BLOCK_NOTICE)
@@ -139,7 +158,9 @@ if pending:
     st.stop()
 
 try:
-    result = export_word(prepared, translations)
+    result = export_word(
+        prepared, translations, output_language=output_language
+    )
 except (ValueError, AssertionError) as exc:
     st.error(friendly_error(exc, context="toc"))
     st.stop()
@@ -158,7 +179,10 @@ if flagged:
 st.download_button(
     "Shkarko ToC në Word (.docx)",
     data=result,
-    file_name="ALBA_ToC_Tabela_e_Perputhshmerise.docx",
+    file_name=(
+        "ALBA_Table_of_Concordance_EN.docx" if output_language == "en"
+        else "ALBA_ToC_Tabela_e_Perputhshmerise.docx"
+    ),
     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     type="primary",
     use_container_width=True,

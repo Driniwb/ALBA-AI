@@ -51,10 +51,14 @@ class OneUploadTocTests(unittest.TestCase):
         self.assertEqual(source.language, "sq")
         self.assertIn("Neni 1", "\n".join(u.text for u in source.units))
         self.assertIn("ANEKSI I", "\n".join(u.text for u in source.units))
-        self.assertEqual(len(source.units), 5)
-        self.assertEqual(source.units[1].reference, "1")
-        self.assertIn("Fusha e zbatimit", source.units[1].text)
-        self.assertIn("1. Kjo", source.units[1].text)
+        self.assertEqual(len(source.units), 4)
+        self.assertEqual(source.units[0].reference, "1")
+        self.assertIn("Fusha e zbatimit", source.units[0].text)
+        self.assertIn("1. Kjo", source.units[0].text)
+        self.assertIn("DIREKTIVA 2010/35/BE", source.excluded_preamble)
+        self.assertFalse(any(
+            u.reference == "Introductory text / recitals" for u in source.units
+        ))
         word = Document(BytesIO(export_word(source)))
         self.assertEqual(len(word.tables), 1)
         self.assertEqual(len(word.tables[0].columns), 7)
@@ -69,7 +73,7 @@ class OneUploadTocTests(unittest.TestCase):
         source = prepare_toc("directive-2010-35.docx", as_docx(EN))
         self.assertEqual(source.language, "en")
         self.assertIn("ANNEX I", "\n".join(u.text for u in source.units))
-        self.assertEqual(len(source.units), 5)
+        self.assertEqual(len(source.units), 4)
         with self.assertRaisesRegex(ValueError, "Përkthimi"):
             export_word(source)
         translations = {
@@ -83,12 +87,85 @@ class OneUploadTocTests(unittest.TestCase):
             self.assertTrue(row.cells[1].text.startswith("Përkthimi"))
         self.assertIn("ANNEX I", doc.tables[0].rows[-1].cells[1].text)
 
-    def test_does_not_silently_discard_intro_or_annex(self):
+    def test_preamble_excluded_from_table_but_preserved_for_audit(self):
         src = prepare_toc("source.docx", as_docx(EN))
         contents = "\n".join(u.text for u in src.units)
-        self.assertEqual(contents, EN)
-        self.assertEqual(src.units[0].reference, "Introductory text / recitals")
+        self.assertNotIn("The European Parliament", contents)
+        self.assertEqual(src.excluded_preamble + "\n" + contents, EN)
+        self.assertEqual(src.units[0].reference, "1")
         self.assertEqual(src.units[-1].reference, "ANNEX I")
+        word = Document(BytesIO(export_word(src, output_language="en")))
+        self.assertEqual(word.tables[0].rows[2].cells[0].text, "Article")
+        self.assertNotIn("The European Parliament", "\n".join(
+            row.cells[1].text for row in word.tables[0].rows[3:]
+        ))
+
+    def test_english_word_export_uses_original_language_without_ai(self):
+        src = prepare_toc("source.docx", as_docx(EN))
+        doc = Document(BytesIO(export_word(src, output_language="en")))
+        table = doc.tables[0]
+        self.assertEqual(len(table.columns), 7)
+        self.assertEqual(len(table.rows), len(src.units) + 3)
+        self.assertEqual(table.rows[2].cells[1].text, "Text of the EU provision")
+        self.assertEqual(table.rows[2].cells[5].text, "Concordance")
+        self.assertIn("Table of Concordance", doc.paragraphs[0].text)
+        self.assertIn("TECHNICAL DRAFT", doc.paragraphs[1].text)
+        self.assertIn("Article 1", table.rows[3].cells[1].text)
+        self.assertNotIn("Përkthimi", table.rows[3].cells[1].text)
+        for row in table.rows[3:]:
+            self.assertTrue(all(
+                not row.cells[i].text for i in range(2, 7)
+            ))
+
+    def test_albanian_to_english_requires_a_translation(self):
+        src = prepare_toc("sq.docx", as_docx(SQ))
+        with self.assertRaisesRegex(ValueError, "Përkthimi"):
+            export_word(src, output_language="en")
+        translations = {
+            unit.reference: "English translation: " + unit.text
+            for unit in src.units
+        }
+        exported = Document(BytesIO(
+            export_word(src, translations, output_language="en")
+        ))
+        self.assertEqual(exported.tables[0].rows[2].cells[1].text, "Text of the EU provision")
+        self.assertEqual(
+            exported.tables[0].rows[3].cells[1].text,
+            translations[src.units[0].reference],
+        )
+
+    def test_english_output_uses_english_article_and_annex_reference_labels(self):
+        en = (
+            "DIRECTIVE 2010/35/EU\n"
+            "Article 1\nPurpose\n"
+            "1. Member States shall adopt appropriate legal measures.\n"
+            "Article 2\nDefinitions\n"
+            "An unnumbered article shall still be included.\n"
+            "ANNEX I\nTechnical provisions\n"
+            "This Annex shall be part of this Directive."
+        )
+        source = prepare_toc("english_source.docx", as_docx(en))
+        self.assertEqual(source.units[1].reference, "Neni 2")
+        result = Document(BytesIO(export_word(source, output_language="en")))
+        refs = [row.cells[0].text for row in result.tables[0].rows[3:]]
+        self.assertEqual(refs, ["1", "Article 2", "ANNEX I"])
+        self.assertIn("An unnumbered article", result.tables[0].rows[4].cells[1].text)
+
+        # English template + translated Albanian annex gets an English ref.
+        albanian = (
+            "DIREKTIVA 2010/35/BE\n"
+            "Neni 1\nQëllimi\n"
+            "1. Shtetet Anëtare marrin masat e nevojshme sipas kësaj direktive.\n"
+            "ANEKSI I\nDispozita teknike\n"
+            "Kërkesat e këtij aneksi zbatohen nga autoritetet kompetente."
+        )
+        sq = prepare_toc("albanian_source.docx", as_docx(albanian))
+        translated = {unit.reference: "Sample English text with legal obligations."
+                      for unit in sq.units}
+        doc = Document(BytesIO(export_word(
+            sq, translated, output_language="en"
+        )))
+        self.assertEqual(doc.tables[0].rows[-1].cells[0].text, "Annex I")
 
     def test_filenames_do_not_create_fake_eu_directive_numbers(self):
         self.assertEqual(

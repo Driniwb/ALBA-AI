@@ -20,15 +20,21 @@ EXPECTED = (
     "Neni", "Teksti", "Referenca", "Neni",
     "Përmbajtja", "Përputhshmëria", "Komente",
 )
+EXPECTED_EN = (
+    "Article", "Text of the EU provision", "Reference", "Article",
+    "Content of the national provision", "Concordance", "Comments",
+)
 
 
 
-def built_in_blank_toc() -> bytes:
+def built_in_blank_toc(*, language: str = "sq") -> bytes:
     """Public, synthetic seven-column ALBA template with familiar headings.
 
     This approximates the blank model layout but never reproduces the
     user-provided blank document. Upload that DOCX for exact styling.
     """
+    if language not in {"sq", "en"}:
+        raise ValueError("Unsupported ToC output language.")
     doc = Document()
     sect = doc.sections[0]
     sect.orientation = WD_ORIENT.LANDSCAPE
@@ -36,7 +42,10 @@ def built_in_blank_toc() -> bytes:
     sect.page_height = Cm(21.0)
     sect.left_margin = sect.right_margin = Cm(1.25)
     sect.top_margin = sect.bottom_margin = Cm(1.5)
-    doc.add_paragraph("Direktiva ....... (Tabelë përputhshmërie)")
+    doc.add_paragraph(
+        "Directive ....... (Table of Concordance)"
+        if language == "en" else "Direktiva ....... (Tabelë përputhshmërie)"
+    )
     doc.add_paragraph("")
     table = doc.add_table(rows=4, cols=7)
     table.style = "Table Grid"
@@ -46,19 +55,34 @@ def built_in_blank_toc() -> bytes:
         for i, cell in enumerate(row.cells):
             cell.width = widths[i]
     top = table.rows[0]
-    top.cells[0].merge(top.cells[1]).text = "Direktiva ......."
-    top.cells[2].merge(top.cells[6]).text = (
-        "Legjislacioni shqiptar i propozuar (titulli i projektaktit)\n"
-        "1.1. ........\n"
-        "F – Plotësisht e harmonizuar\n"
-        "P – Pjesërisht e harmonizuar\n"
-        "N – Pa Harmonizuar\n"
-        "N/A – jo relevante për përafrim\n"
-        "Shkalla e përputhshmërisë: [për vlerësim juridik]"
+    top.cells[0].merge(top.cells[1]).text = (
+        "Directive ......." if language == "en" else "Direktiva ......."
     )
+    if language == "en":
+        top.cells[2].merge(top.cells[6]).text = (
+            "Proposed Albanian legislation (title of the draft act)\n"
+            "1.1. ........\n"
+            "F – Fully aligned\n"
+            "P – Partially aligned\n"
+            "N – Not aligned\n"
+            "N/A – Not relevant for approximation\n"
+            "Degree of concordance: [subject to legal assessment]"
+        )
+    else:
+        top.cells[2].merge(top.cells[6]).text = (
+            "Legjislacioni shqiptar i propozuar (titulli i projektaktit)\n"
+            "1.1. ........\n"
+            "F – Plotësisht e harmonizuar\n"
+            "P – Pjesërisht e harmonizuar\n"
+            "N – Pa Harmonizuar\n"
+            "N/A – jo relevante për përafrim\n"
+            "Shkalla e përputhshmërisë: [për vlerësim juridik]"
+        )
     for cell, value in zip(table.rows[1].cells, map(str, range(1, 8))):
         cell.text = value
-    for cell, title in zip(table.rows[2].cells, EXPECTED):
+    for cell, title in zip(
+        table.rows[2].cells, EXPECTED_EN if language == "en" else EXPECTED
+    ):
         cell.text = title
         for run in cell.paragraphs[0].runs:
             run.bold = True
@@ -72,7 +96,7 @@ def built_in_blank_toc() -> bytes:
     doc.save(out)
     return out.getvalue()
 
-def validate_blank_template(template: bytes) -> None:
+def validate_blank_template(template: bytes, *, language: str = "sq") -> None:
     if not isinstance(template, bytes) or not template:
         raise ValueError("Ngarko modelin bosh ToC në formatin Word.")
     if len(template) > MAX_TEMPLATE_BYTES:
@@ -87,7 +111,7 @@ def validate_blank_template(template: bytes) -> None:
     if len(table.columns) != 7 or len(table.rows) < 4:
         raise ValueError("Modeli duhet të ketë shtatë kolona dhe rreshta bosh.")
     headers = tuple(c.text.strip() for c in table.rows[2].cells)
-    if headers != EXPECTED:
+    if headers != (EXPECTED_EN if language == "en" else EXPECTED):
         raise ValueError(
             "Kokat e kolonave nuk përputhen me modelin ToC me 7 kolona."
         )
@@ -166,9 +190,10 @@ def create_toc_using_template(
     template: bytes, units: list[Provision], directive_title: str,
     *, media_by_ref: dict[str, list[tuple[int, SourcePicture]]] | None = None,
     text_positions_valid: bool = True,
+    output_language: str = "sq",
 ) -> bytes:
-    """Reproduce the uploaded template's styles, widths and 7-column layout."""
-    validate_blank_template(template)
+    """Produce an accurately labelled 7-column Albanian or English Word ToC."""
+    validate_blank_template(template, language=output_language)
     if not units:
         raise ValueError("Nuk u identifikuan dispozita për tabelën.")
     if len(units) > 750:
@@ -198,13 +223,20 @@ def create_toc_using_template(
     first = next((p for p in doc.paragraphs if p.text.strip()), None)
     if first is not None:
         _replace_text_preserving_pictures(
-            first, directive_title + " (Tabelë përputhshmërie — draft teknik)"
+            first, directive_title + (
+                " (Table of Concordance — technical draft)"
+                if output_language == "en" else
+                " (Tabelë përputhshmërie — draft teknik)"
+            )
         )
     _replace_text_preserving_pictures(
         table.rows[0].cells[0].paragraphs[0], directive_title
     )
     if len(doc.paragraphs) > 1 and not doc.paragraphs[1].text.strip():
         doc.paragraphs[1].text = (
+            "TECHNICAL DRAFT: compare extracted text with the authentic source; "
+            "provision segmentation and legal concordance have not been verified."
+            if output_language == "en" else
             "PROVË TEKNIKE: teksti i nxjerrë duhet krahasuar me burimin autentik; "
             "ndarja e dispozitave dhe përputhshmëria juridike nuk janë verifikuar."
         )

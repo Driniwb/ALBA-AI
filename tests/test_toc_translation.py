@@ -80,6 +80,60 @@ class TranslationChecks(unittest.TestCase):
         self.assertIn(unit.text, payloads[0][1]["json"]["messages"][1]["content"])
         self.assertFalse(payloads[0][1]["json"]["chat_template_kwargs"]["enable_thinking"])
 
+    def test_albanian_to_english_translation_uses_specific_prompt(self):
+        requests = []
+
+        class EnglishResponse:
+            status_code = 200
+
+            def json(self):
+                return {"success": True, "result": {"response": (
+                    "Article 1\n1. Member States may take measures under Article 2."
+                )}}
+
+        unit = Provision(
+            "1", "Neni 1\n1. Shtetet Anëtare mund të marrin masa sipas nenit 2."
+        )
+
+        def fake_post(url, **kwargs):
+            requests.append(kwargs)
+            return EnglishResponse()
+
+        result, warnings = translate_unit(
+            unit, "DEMO_ACCOUNT", "DEMO_TOKEN", post=fake_post,
+            target_language="en",
+        )
+        self.assertTrue(result.startswith("Article 1"))
+        self.assertFalse(warnings)
+        self.assertEqual(len(requests), 1)
+        prompts = requests[0]["json"]["messages"]
+        self.assertIn("Albanian -> English", prompts[0]["content"])
+        self.assertIn("SOURCE TEXT TO TRANSLATE", prompts[1]["content"])
+        self.assertIn(unit.text, prompts[1]["content"])
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            translate_unit(unit, "DEMO_ACCOUNT", "DEMO_TOKEN", target_language="fr")
+
+    def test_english_template_is_seven_columns_with_legal_assessment_blank(self):
+        template = built_in_blank_toc(language="en")
+        validate_blank_template(template, language="en")
+        with self.assertRaisesRegex(ValueError, "kolonave"):
+            validate_blank_template(template, language="sq")
+        doc = Document(BytesIO(template))
+        self.assertEqual(doc.tables[0].rows[2].cells[6].text, "Comments")
+        self.assertIn("Fully aligned", doc.tables[0].rows[0].cells[2].text)
+        word = create_toc_using_template(
+            template,
+            [Provision("1", "Article 1\n1. Synthetic sample.")],
+            "Directive TEST",
+            output_language="en",
+        )
+        result = Document(BytesIO(word))
+        self.assertIn("Table of Concordance", result.paragraphs[0].text)
+        self.assertEqual(result.tables[0].rows[3].cells[1].text,
+                         "Article 1\n1. Synthetic sample.")
+        self.assertTrue(all(not result.tables[0].rows[3].cells[i].text
+                            for i in range(2, 7)))
+
     def test_flags_numeric_mismatch_and_missing_acronym(self):
         issues = translation_warnings(
             "Article 3: ADR 2008/68/EC (2).",
