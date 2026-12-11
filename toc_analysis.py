@@ -30,9 +30,15 @@ class Finding:
 def national_evidence(filename, data, act, index):
     if not act.strip() or len(act) > 450:
         raise ValueError("Konfirmoni referencën e plotë të aktit kombëtar.")
-    if screen_upload(filename, data, public_legal=True, max_chars=240000).blocked or scan_text_fields(act, public_legal=True).blocked:
+    check = screen_upload(filename, data, public_legal=True, max_chars=240000)
+    if check.blocked or scan_text_fields(act, public_legal=True).blocked:
         raise ValueError("Akti kombëtar nuk kaloi kontrollin e dokumentit publik.")
     source = extract_document(filename, data)
+    # The first pilot cannot faithfully reproduce national figures/tables.
+    # Do not accept a national source with known non-text content silently.
+    from toc_media import extract_source_media
+    if extract_source_media(filename, data, source.text).pictures or any("tables" in w.lower() or "list numbers" in w.lower() for w in source.warnings):
+        raise ValueError("Akti kombëtar përmban elemente që kërkojnë kontroll manual.")
     result = []
     for unit in split_toc_units(source.text):
         if unit.reference == "Introductory text / recitals":
@@ -123,13 +129,14 @@ def _model(messages,account,token,post):
     return json.loads(raw)
 
 def analyse_unit(unit,translated_text,evidence,*,account,token,scope,
-                 corpus_confirmed=False,language="sq",post=None):
+                 corpus_confirmed=False,language="sq",post=None,eu_context=""):
     selected,complete=candidates_for(unit,translated_text,evidence)
     allow_negative=complete and corpus_confirmed
     if len(unit.text)>16000 or not selected:
         return Finding((),"","")
     context=json.dumps({"eu_reference":unit.reference,"eu_source":unit.text,
         "scope":scope,"comment_language":language,"all_uploaded_units_in_context":complete,
+        "eu_article_context_not_a_separate_assessment":eu_context,
         "user_confirms_relevant_corpus":corpus_confirmed,
         "candidates":[{"id":e.id,"act":e.act,"reference":e.reference,"text":e.text}
                       for e in selected]},ensure_ascii=False)
@@ -147,7 +154,7 @@ def analyse_unit(unit,translated_text,evidence,*,account,token,scope,
     if first.status!=review.status or set(first.ids)!=set(review.ids):
         return Finding((),"","")
     # A shortlist cannot establish absence of alternative national coverage.
-    if not complete and review.status in {"P","N"}:
+    if (not complete or not corpus_confirmed) and review.status in {"P","N"}:
         return Finding(review.ids,"","")
     return review
 
