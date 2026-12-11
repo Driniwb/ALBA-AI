@@ -50,6 +50,18 @@ class TocLegalQualityTests(unittest.TestCase):
         self.assertEqual(len(app.exception), 0)
         self.assertEqual(len(app.get("file_uploader")), 1)
 
+    def test_stale_analysis_module_is_reloaded_without_breaking_page(self):
+        import toc_analysis_ui
+        from unittest.mock import patch
+        with patch.object(toc_analysis_ui, "render_analysis_inputs", None):
+            app = AppTest.from_file(
+                str(ROOT / "pages" / "1_ToC_Builder.py"), default_timeout=25
+            ).run()
+            self.assertEqual(len(app.exception), 0)
+            app.toggle(key="toc_full_mode").set_value(True).run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertEqual(len(app.get("file_uploader")), 2)
+
     def test_known_legal_translation_mistakes_are_blocked(self):
         problems = [
             ("General provisions", "Provizionet e përgjithshme"),
