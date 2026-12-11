@@ -73,6 +73,66 @@ class EurlexPdfImportTests(unittest.TestCase):
         ))
         self.assertIn("Member States", cells[0].cells[1].text)
 
+    def test_wrapped_article_and_oj_footer_are_clean_in_word(self):
+        source = synthetic_pdf([
+            "DIRECTIVE 2014/36/EU",
+            "HAVE ADOPTED THIS DIRECTIVE:",
+            "Article 2",
+            "Scope",
+            "1. This Directive shall apply to third-",
+            "country nationals who reside outside",
+            "the territory of the Member States.",
+            "This Directive shall not apply to nationals who at",
+            "the time of application reside in the territory",
+            "of a Member State.",
+            "EN L 94/380 Official Journal of the",
+            "European Union 28.3.2014",
+            "(1) OJ C 369, 17.12.2011, p. 14.",
+            "2. Member States shall comply with this Directive.",
+            "ANNEX I",
+            "Technical requirements",
+            "First column",
+            "Second column",
+        ])
+        prepared = prepare_toc("CELEX_32014L0036_EN_TXT.pdf", source)
+        self.assertEqual([u.reference for u in prepared.units],
+                         ["2.1", "2.2", "ANNEX I"])
+        expected = (
+            "Article 2\nScope\n"
+            "1. This Directive shall apply to third-country nationals "
+            "who reside outside the territory of the Member States.\n"
+            "This Directive shall not apply to nationals who at the time "
+            "of application reside in the territory of a Member State."
+        )
+        self.assertEqual(prepared.units[0].text, expected)
+        self.assertIn("First column\nSecond column", prepared.units[2].text)
+        self.assertTrue(prepared.source_text_modified)
+        word = Document(BytesIO(export_word(prepared, output_language="en")))
+        self.assertEqual(word.tables[0].rows[3].cells[1].text, expected)
+
+    def test_only_complete_oj_bibliography_is_removed(self):
+        from toc_builder import clean_eurlex_pdf_text, reflow_pdf_article_text
+        original = (
+            "The Official Journal of the European Union shall publish the act.\n"
+            "L 94/380 EN Official Journal of the European Union 28.3.2014\n"
+            "(1) OJ C 369,\n17.12.2011, p. 14.\n"
+            "(2) OJ C 369, see also the following substantive conditions.\n"
+            "References to Regulation (EC) No 539/2001 remain."
+        )
+        cleaned, removed = clean_eurlex_pdf_text(original)
+        self.assertEqual(len(removed), 3)
+        self.assertIn("The Official Journal of the European Union shall", cleaned)
+        self.assertIn("(2) OJ C 369, see also", cleaned)
+        self.assertIn("Regulation (EC) No 539/2001", cleaned)
+        self.assertEqual(
+            reflow_pdf_article_text("1. Conditions:\n(a) first condition;\n(b) second condition."),
+            "1. Conditions:\n(a) first condition;\n(b) second condition.",
+        )
+        self.assertEqual(
+            reflow_pdf_article_text("1. First paragraph.\n\nSecond paragraph."),
+            "1. First paragraph.\n\nSecond paragraph.",
+        )
+
     def test_full_heading_detection_never_mistakes_prose_reference(self):
         self.assertTrue(ARTICLE_HEADING.fullmatch("Article 15 - Scope of application"))
         self.assertTrue(ARTICLE_HEADING.fullmatch("Article 15: Scope"))
