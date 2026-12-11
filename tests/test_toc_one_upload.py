@@ -185,6 +185,56 @@ class OneUploadTocTests(unittest.TestCase):
             "DIRECTIVE 2010/35/EU",
         )
 
+    def test_act_identity_does_not_pick_up_recital_citations(self):
+        source = (
+            "Official Journal of the European Union\n"
+            "DIRECTIVE (EU) 2021/1883 OF THE EUROPEAN PARLIAMENT\n"
+            "AND OF THE COUNCIL\n"
+            "Having regard to the Treaty,\n"
+            "Whereas:\n"
+            "(1) Council Directive 2009/50/EC is repealed.\n"
+            "Article 1\nPurpose\n"
+        )
+        self.assertEqual(
+            directive_title("CELEX_32021L1883_EN_TXT.pdf", source),
+            "DIRECTIVE (EU) 2021/1883",
+        )
+        self.assertEqual(
+            directive_title("CELEX_32021L1883_EN_TXT.pdf",
+                            "Whereas:\nDIRECTIVE 2009/50/EC\nArticle 1"),
+            "CELEX 32021L1883 EN TXT",
+        )
+        self.assertEqual(
+            directive_title("CELEX_32021L1883_EN_TXT.pdf",
+                            "DIRECTIVE 2009/50/EC\nArticle 1"),
+            "CELEX 32021L1883 EN TXT",
+        )
+
+    def test_regulations_and_decisions_use_opening_identifiers(self):
+        self.assertEqual(
+            directive_title("CELEX_32023R1804_EN_TXT.pdf",
+                            "REGULATION (EU) 2023/1804\nWhereas:\n"
+                            "Directive 2009/50/EC\nArticle 1"),
+            "REGULATION (EU) 2023/1804",
+        )
+        self.assertEqual(
+            directive_title("CELEX_32012D0773_EN_TXT.pdf",
+                            "COUNCIL DECISION\nof 4 December 2012\n"
+                            "(2012/773/EU)\nHaving regard to the Treaty\n"),
+            "COUNCIL DECISION 2012/773/EU",
+        )
+        self.assertEqual(
+            directive_title("CELEX_32009R1071_EN_TXT.pdf",
+                            "REGULATION (EC) No 1071/2009\nArticle 1"),
+            "REGULATION (EC) No 1071/2009",
+        )
+        self.assertEqual(
+            directive_title("unknown.docx",
+                            "DIRECTIVE OF THE COUNCIL\nWhereas:\n"
+                            "DIRECTIVE 2009/50/EC\nArticle 1"),
+            "unknown",
+        )
+
     def test_only_one_upload_widget_and_one_click_translation(self):
         code = (ROOT / "pages" / "1_ToC_Builder.py").read_text(encoding="utf-8")
         self.assertEqual(code.count("st.file_uploader("), 1)
