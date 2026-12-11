@@ -30,7 +30,7 @@ class TocCapacityAndMediaTests(unittest.TestCase):
         )
         units = split_toc_units(src)
         self.assertEqual([u.reference for u in units], [
-            "1", "1.2", "1.2.a", "1.2.b", "2", "2.2"
+            "1.1", "1.2", "1.2.a", "1.2.b", "2.1", "2.2"
         ])
         self.assertEqual(
             units[0].text,
@@ -43,7 +43,7 @@ class TocCapacityAndMediaTests(unittest.TestCase):
         )
         table = Document(BytesIO(word)).tables[0]
         self.assertEqual(len(table.columns), 7)
-        self.assertEqual(table.cell(3, 0).text, "1")
+        self.assertEqual(table.cell(3, 0).text, "1.1")
         self.assertIn("Article 1\nPurpose and scope\n1.",
                       table.cell(3, 1).text)
         self.assertEqual(table.cell(4, 0).text, "1.2")
@@ -58,8 +58,8 @@ class TocCapacityAndMediaTests(unittest.TestCase):
         )
         rows = first_n_articles(src, count=MAX_SELECTED_ARTICLES)
         self.assertEqual(len(rows), 120)
-        self.assertEqual(rows[0].reference, "1")
-        self.assertEqual(rows[-1].reference, "120")
+        self.assertEqual(rows[0].reference, "1.1")
+        self.assertEqual(rows[-1].reference, "120.1")
         result = create_toc_using_template(
             built_in_blank_toc(), rows, "Synthetic directive 120"
         )
@@ -99,7 +99,7 @@ class TocCapacityAndMediaTests(unittest.TestCase):
             extracted.text, units, media
         )
         self.assertEqual(omitted, 0)
-        self.assertEqual(len(grouped["1"]), 1)
+        self.assertEqual(len(grouped["1.1"]), 1)
         word = create_toc_using_template(
             built_in_blank_toc(), units, "Synthetic illustrated directive",
             media_by_ref=grouped,

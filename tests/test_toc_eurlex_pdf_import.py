@@ -60,13 +60,13 @@ class EurlexPdfImportTests(unittest.TestCase):
             "synthetic recital" in unit.text for unit in prepared.units
         ))
         refs = [u.reference for u in prepared.units]
-        self.assertEqual(refs, ["1", "1.2", "Neni 2", "ANNEX I - Technical requirements"])
+        self.assertEqual(refs, ["1.1", "1.2", "Neni 2", "ANNEX I - Technical requirements"])
         self.assertTrue(any("heading" in w.lower() for w in prepared.warnings))
         result = Document(BytesIO(export_word(prepared, output_language="en")))
         self.assertEqual(len(result.tables[0].columns), 7)
         cells = result.tables[0].rows[3:]
         self.assertEqual(len(cells), len(prepared.units))
-        self.assertEqual(cells[0].cells[0].text, "1")
+        self.assertEqual(cells[0].cells[0].text, "1.1")
         self.assertTrue(all(
             "synthetic recital" not in row.cells[1].text
             for row in cells
@@ -129,8 +129,8 @@ class EurlexPdfImportTests(unittest.TestCase):
         writer.write(out)
         prepared = prepare_toc("directive_with_blank_page.pdf", out.getvalue())
         self.assertEqual(prepared.language, "en")
-        self.assertIn("1", [unit.reference for unit in prepared.units])
-        self.assertIn("2", [unit.reference for unit in prepared.units])
+        self.assertIn("1.1", [unit.reference for unit in prepared.units])
+        self.assertIn("2.1", [unit.reference for unit in prepared.units])
         self.assertTrue(any("no extractable text" in str(note)
                             for note in prepared.warnings))
 

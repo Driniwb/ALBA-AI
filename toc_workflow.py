@@ -12,11 +12,12 @@ import hashlib
 from pathlib import PurePath
 import re
 
-from toc_builder import Provision, extract_document, pdf_extraction_flags
+from toc_builder import Provision, extract_document, pdf_extraction_flags, clean_eurlex_pdf_text
 from toc_language import detect_toc_language
 from toc_media import extract_source_media, group_pictures_by_unit, SourcePicture
 from toc_template import built_in_blank_toc, create_toc_using_template
 from toc_translation import translated_provisions
+from toc_quality import require_translation_quality
 from toc_units import split_toc_units
 from privacy_guard import BLOCK_NOTICE_SQ, screen_upload, scan_text_fields
 
@@ -90,6 +91,7 @@ class PreparedToc:
     pictures: dict[str, list[tuple[int, SourcePicture]]]
     warnings: tuple[str, ...]
     excluded_preamble: str = ""
+    source_text_modified: bool = False
 
 
 def directive_title(filename: str, text: str) -> str:
@@ -196,10 +198,32 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
     )
     if omitted != preamble_images:
         raise TocImportError("media")
+    # Associate figures against the ORIGINAL text before removing recognisable
+    # publisher headers/footers; this preserves the source mapping.
+    removed_layout_count = 0
+    if filename.lower().endswith(".pdf"):
+        clean_units = []
+        for unit in units:
+            cleaned, removed = clean_eurlex_pdf_text(unit.text)
+            removed_layout_count += len(removed)
+            if not cleaned.strip():
+                raise TocImportError("structure")
+            clean_units.append(Provision(unit.reference, cleaned))
+        units = clean_units
     title = directive_title(filename, extracted.text)
     if scan_text_fields(title, public_legal=True).blocked:
         raise ValueError(BLOCK_NOTICE_SQ)
     warnings = list(extracted.warnings) + list(media.warnings)
+    if removed_layout_count:
+        warnings.append(
+            f"{removed_layout_count} rreshta të identifikuar si tituj ose "
+            "shënime botimi EUR-Lex janë përjashtuar nga rreshtat e ToC."
+        )
+    if filename.lower().endswith(".pdf"):
+        warnings.append(
+            "Referencat dhe shënimet fundore jo të identifikuara si elemente "
+            "botimi ruhen; kontrolloni vendosjen e tyre ndaj burimit."
+        )
     if preamble:
         warnings.append(
             "Preambula dhe konsideratat hyrëse janë përjashtuar nga "
@@ -222,6 +246,7 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
         pictures=grouped,
         warnings=tuple(dict.fromkeys(warnings)),
         excluded_preamble=preamble,
+        source_text_modified=bool(removed_layout_count),
     )
 
 
@@ -250,6 +275,10 @@ def export_word(
     if prepared.language != output_language:
         if translations is None:
             raise ValueError("Përkthimi për gjuhën e zgjedhur nuk është përfunduar.")
+        require_translation_quality(
+            list(prepared.units), translations,
+            output_language=output_language,
+        )
         units = translated_provisions(list(prepared.units), translations)
     else:
         units = list(prepared.units)
@@ -277,6 +306,7 @@ def export_word(
         # Translated text offsets do not correspond to original source.
         text_positions_valid=(
             prepared.language == output_language
+            and not prepared.source_text_modified
             and prepared.filename.lower().endswith(".docx")
         ),
     )

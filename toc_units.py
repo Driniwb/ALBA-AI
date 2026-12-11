@@ -54,12 +54,9 @@ def split_toc_units(text: str) -> list[Provision]:
                 )
             else:
                 continue
-            # Follow the supplied completed ToC model: the article's
-            # first substantive row uses its article number (e.g. "1"),
-            # while subsequent points retain hierarchical references 1.2,
-            # 1.2.a and so on. The full "1." text stays in column 2.
-            if not markers and pm and num == "1" and match:
-                ref = base
+            # Every numbered paragraph keeps a full hierarchical reference,
+            # including the first one: 1.1, 1.2, 1.2.a, and so forth.
+            # The article heading and title remain in the first row's text.
             markers.append((i, ref))
 
         if not markers:

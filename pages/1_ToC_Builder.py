@@ -11,6 +11,7 @@ import streamlit as st
 
 from toc_workflow import prepare_toc, export_word, TocImportError
 from toc_translation import translate_unit
+from toc_quality import TocQualityError
 from privacy_guard import BLOCK_NOTICE, scan_text_fields
 from ui_copy import friendly_error
 from ui_theme import apply_theme
@@ -21,6 +22,21 @@ st.title("ToC Builder")
 st.caption(
     "Ngarko direktivën në PDF ose Word. Përzgjidh gjuhën e Tabelës së "
     "Përputhshmërisë (shqip ose anglisht). Preambula nuk futet në tabelë."
+)
+
+# Select the Word output language BEFORE any upload or processing.
+# The control must stay visible even when a PDF fails to import.
+output_choice = st.radio(
+    "Gjuha e Tabelës së Përputhshmërisë / Output language",
+    options=["Shqip", "English"],
+    horizontal=True,
+    key="toc_output_language",
+)
+output_language = "sq" if output_choice == "Shqip" else "en"
+st.caption(
+    "Gjuha e dokumentit burimor identifikohet automatikisht. "
+    "Nëse ndryshon nga gjuha e zgjedhur, ALBA përdor përkthim AI, "
+    "i cili kërkon kontroll juridik."
 )
 
 source = st.file_uploader(
@@ -57,13 +73,6 @@ st.write(
     f"Burimi: {'Shqip' if prepared.language == 'sq' else 'English'} · "
     f"{len(prepared.units)} njësi operative"
 )
-output_choice = st.radio(
-    "Gjuha e tabelës së përputhshmërisë",
-    options=["Shqip", "English"],
-    horizontal=True,
-    key="toc_output_language",
-)
-output_language = "sq" if output_choice == "Shqip" else "en"
 if prepared.excluded_preamble:
     st.caption("Preambula / recitals përjashtohen nga ToC; nenet dhe anekset përfshihen.")
 if prepared.warnings:
@@ -148,6 +157,7 @@ if pending:
                     st.session_state["toc_single_checks"][unit.reference] = checks
                 except (ValueError, AssertionError) as exc:
                     st.session_state["toc_single_error"] = (
+                        str(exc) if isinstance(exc, TocQualityError) else
                         "U arrit kufiri i përkthimit në Cloudflare. "
                         "Puna e përfunduar mbetet në këtë sesion."
                         if "429" in str(exc) else friendly_error(exc, context="toc")
@@ -167,6 +177,10 @@ try:
     result = export_word(
         prepared, translations, output_language=output_language
     )
+except TocQualityError as exc:
+    st.error(str(exc))
+    st.caption("Eksporti Word u bllokua për të shmangur një draft me gabime të identifikueshme.")
+    st.stop()
 except (ValueError, AssertionError) as exc:
     st.error(friendly_error(exc, context="toc"))
     st.stop()

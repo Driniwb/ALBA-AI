@@ -52,7 +52,7 @@ class OneUploadTocTests(unittest.TestCase):
         self.assertIn("Neni 1", "\n".join(u.text for u in source.units))
         self.assertIn("ANEKSI I", "\n".join(u.text for u in source.units))
         self.assertEqual(len(source.units), 4)
-        self.assertEqual(source.units[0].reference, "1")
+        self.assertEqual(source.units[0].reference, "1.1")
         self.assertIn("Fusha e zbatimit", source.units[0].text)
         self.assertIn("1. Kjo", source.units[0].text)
         self.assertIn("DIREKTIVA 2010/35/BE", source.excluded_preamble)
@@ -92,7 +92,7 @@ class OneUploadTocTests(unittest.TestCase):
         contents = "\n".join(u.text for u in src.units)
         self.assertNotIn("The European Parliament", contents)
         self.assertEqual(src.excluded_preamble + "\n" + contents, EN)
-        self.assertEqual(src.units[0].reference, "1")
+        self.assertEqual(src.units[0].reference, "1.1")
         self.assertEqual(src.units[-1].reference, "ANNEX I")
         word = Document(BytesIO(export_word(src, output_language="en")))
         self.assertEqual(word.tables[0].rows[2].cells[0].text, "Article")
@@ -148,7 +148,7 @@ class OneUploadTocTests(unittest.TestCase):
         self.assertEqual(source.units[1].reference, "Neni 2")
         result = Document(BytesIO(export_word(source, output_language="en")))
         refs = [row.cells[0].text for row in result.tables[0].rows[3:]]
-        self.assertEqual(refs, ["1", "Article 2", "ANNEX I"])
+        self.assertEqual(refs, ["1.1", "Article 2", "ANNEX I"])
         self.assertIn("An unnumbered article", result.tables[0].rows[4].cells[1].text)
 
         # English template + translated Albanian annex gets an English ref.
@@ -160,8 +160,16 @@ class OneUploadTocTests(unittest.TestCase):
             "Kërkesat e këtij aneksi zbatohen nga autoritetet kompetente."
         )
         sq = prepare_toc("albanian_source.docx", as_docx(albanian))
-        translated = {unit.reference: "Sample English text with legal obligations."
-                      for unit in sq.units}
+        translated = {
+            "1.1": (
+                "Article 1\nPurpose\n"
+                "1. Member States shall take necessary measures under this Directive."
+            ),
+            "ANEKSI I": (
+                "ANNEX I\nTechnical provisions\n"
+                "These requirements shall apply to competent authorities."
+            ),
+        }
         doc = Document(BytesIO(export_word(
             sq, translated, output_language="en"
         )))
