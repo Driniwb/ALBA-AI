@@ -17,7 +17,7 @@ LETTER = re.compile(r"^\s*\(([a-z])\)(?=\s|$)", re.IGNORECASE)
 # Official Journal citation footnotes often start with '(1) OJ L ...'.
 # They are NOT legislative paragraphs even when they look numbered.
 _OJ_CITATION_FOOTNOTE = re.compile(
-    r"^\s*\(\d{1,3}\)\s+OJ\s+[LC]\b", re.IGNORECASE
+    r"^\s*\(\s*\d{1,3}\s*\)\s+OJ\s+[LC]\b", re.IGNORECASE
 )
 
 ARTICLE_NUM = re.compile(r"^(?:Article|Neni)\s+(\d+[a-z]?)\b", re.I)
