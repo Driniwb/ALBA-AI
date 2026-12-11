@@ -23,6 +23,21 @@ st.caption(
     "Përputhshmërisë (shqip ose anglisht). Preambula nuk futet në tabelë."
 )
 
+# Select the Word output language BEFORE any upload or processing.
+# The control must stay visible even when a PDF fails to import.
+output_choice = st.radio(
+    "Gjuha e Tabelës së Përputhshmërisë / Output language",
+    options=["Shqip", "English"],
+    horizontal=True,
+    key="toc_output_language",
+)
+output_language = "sq" if output_choice == "Shqip" else "en"
+st.caption(
+    "Gjuha e dokumentit burimor identifikohet automatikisht. "
+    "Nëse ndryshon nga gjuha e zgjedhur, ALBA përdor përkthim AI, "
+    "i cili kërkon kontroll juridik."
+)
+
 source = st.file_uploader(
     "Ngarko direktivën",
     type=["pdf", "docx"],
@@ -57,13 +72,6 @@ st.write(
     f"Burimi: {'Shqip' if prepared.language == 'sq' else 'English'} · "
     f"{len(prepared.units)} njësi operative"
 )
-output_choice = st.radio(
-    "Gjuha e tabelës së përputhshmërisë",
-    options=["Shqip", "English"],
-    horizontal=True,
-    key="toc_output_language",
-)
-output_language = "sq" if output_choice == "Shqip" else "en"
 if prepared.excluded_preamble:
     st.caption("Preambula / recitals përjashtohen nga ToC; nenet dhe anekset përfshihen.")
 if prepared.warnings:
