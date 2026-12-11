@@ -191,6 +191,13 @@ _EURLEX_LAYOUT_LINE = re.compile(
     r"|ELI:\s*https?://(?:eur-lex\.europa\.eu|data\.europa\.eu)/[^\s]+"
     r")\s*$"
 )
+# Complete bibliographic footnotes are publication metadata, not an
+# Article's numbered paragraph. Short/ambiguous notes remain in the source
+# and are never deleted by this rule.
+_OJ_BIBLIOGRAPHY_LINE = re.compile(
+    r"(?i)^\s*\(\d{1,3}\)\s+OJ\s+[LC]\s+"
+    r"[A-Z0-9/–—., \t]+,\s*\d{1,2}\.\d{1,2}\.\d{4},\s*p\.\s*\d+[.\s]*$"
+)
 _ENACTING_FORMULA = re.compile(
     r"(?i)\b(?:HAVE|HAS)\s+ADOPTED\s+THIS\s+DIRECTIVE\b"
     r"|\b(?:KANË|KA)\s+MIRATUAR\s+KËTË\s+DIREKTIVË\b"
@@ -202,7 +209,11 @@ def clean_eurlex_pdf_text(text: str) -> tuple[str, tuple[str, ...]]:
     kept, removed = [], []
     for line in _clean_newlines(text).split("\n"):
         stripped = line.strip()
-        if PDF_PAGE_MARKER.fullmatch(stripped) or _EURLEX_LAYOUT_LINE.fullmatch(stripped):
+        if (
+            PDF_PAGE_MARKER.fullmatch(stripped)
+            or _EURLEX_LAYOUT_LINE.fullmatch(stripped)
+            or _OJ_BIBLIOGRAPHY_LINE.fullmatch(stripped)
+        ):
             removed.append(line)
         else:
             kept.append(line)
