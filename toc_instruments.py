@@ -72,6 +72,11 @@ def identify_pdf_instruments(
         if len(possible) != 1:
             return ()
         boundary = possible[0]
+        citation_match = re.search(
+            r"\((\d{4}/\d{1,5}/(?:EU|EC|EEC))\)", first_text,
+            re.I,
+        )
+        citation = citation_match.group(1) if citation_match else ""
         main_text = "\n".join(
             (reader.pages[i].extract_text() or "") for i in range(boundary)
         )
@@ -85,8 +90,16 @@ def identify_pdf_instruments(
         return (
             PdfInstrument(
                 key="council_decision",
-                label=f"Vendimi i Këshillit të BE-së (faqet 1–{boundary})",
-                title="Council Decision — EU position on the EU–Albania Association Council",
+                label=(
+                    "Vendimi i Këshillit të BE-së"
+                    + (f" {citation}" if citation else "")
+                    + f" (faqet 1–{boundary})"
+                ),
+                title=(
+                    "Council Decision"
+                    + (f" {citation}" if citation else "")
+                    + " — EU position on the EU–Albania Association Council"
+                ),
                 first_page=0, final_page=boundary,
             ),
             PdfInstrument(
@@ -97,7 +110,9 @@ def identify_pdf_instruments(
                 ),
                 title=(
                     "DRAFT — EU–Albania Stabilisation and Association Council "
-                    "Decision (not adopted by this Council Decision)"
+                    "Decision (attached to Council Decision"
+                    + (f" {citation}" if citation else "")
+                    + "; not adopted by that decision)"
                 ),
                 first_page=boundary, final_page=len(reader.pages),
                 is_draft=True,
