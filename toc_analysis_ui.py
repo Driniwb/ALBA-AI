@@ -1,5 +1,6 @@
 """Optional national-law mapping UI, called after EU-side Word generation."""
 import hashlib
+import re
 import streamlit as st
 from toc_analysis import national_evidence, analyse_unit, export_analysis
 from privacy_guard import scan_text_fields
@@ -40,8 +41,9 @@ def render_analysis(prepared, blank_word, translations, output_language):
     if len(descriptors)!=len(files):
         st.info("Konfirmo referencën dhe versionin e çdo akti para analizës.")
         return
-    confirmed=st.checkbox("Kam kontrolluar që aktet dhe versionet e ngarkuara mbulojnë kuadrin relevant të analizës.",key="toc_corpus_confirmed")
-    consent=st.checkbox("Autorizoj dërgimin e dispozitave të këtyre dokumenteve publike te Cloudflare Workers AI për analizë.",key="toc_legal_consent")
+    consent_key=hashlib.sha256(repr((prepared.source_id,scope,[(d[2],d[3]) for d in descriptors])).encode()).hexdigest()[:20]
+    confirmed=st.checkbox("Kam kontrolluar që aktet dhe versionet e ngarkuara mbulojnë kuadrin relevant të analizës.",key="toc_corpus_confirmed_"+consent_key)
+    consent=st.checkbox("Autorizoj dërgimin e dispozitave të këtyre dokumenteve publike te Cloudflare Workers AI për analizë.",key="toc_legal_consent_"+consent_key)
     st.caption("Nuk bëhet verifikim automatik në QBZ/EUR-Lex në këtë version. Për kuadër të madh përdoret një listë kandidatësh; mungesa e një rezultati nuk provon mospërputhshmëri. Kontrolli i dytë është automatik, jo certifikim i pavarur njerëzor.")
     key=hashlib.sha256(repr((prepared.source_id,output_language,scope,confirmed,
           [(d[2],d[3],d[0]) for d in descriptors])).encode()).hexdigest()
@@ -81,9 +83,14 @@ def render_analysis(prepared, blank_word, translations, output_language):
             account=st.secrets.get("CLOUDFLARE_ACCOUNT_ID","")
             token=st.secrets.get("CLOUDFLARE_API_TOKEN","")
             u=pending[0]
+            base=re.match(r"^(?:Neni\s+)?(\d+[a-z]?)\b",u.reference,re.I)
+            related=[v.text for v in prepared.units if v.reference!=u.reference and base and re.match(r"^(?:Neni\s+)?"+re.escape(base.group(1))+r"(?:\.|$)",v.reference,re.I)]
+            context="\n\n".join(related)
+            if len(context)>12000:
+                context=""  # avoid silently truncating a provision
             findings[u.reference]=analyse_unit(u,(translations or {}).get(u.reference,""),
                 evidence,account=account,token=token,scope=scope,
-                corpus_confirmed=confirmed,language=output_language)
+                corpus_confirmed=confirmed,language=output_language,eu_context=context)
         except Exception:
             # Do not expose document text, credentials or remote errors.
             st.session_state["toc_legal_running"]=False
