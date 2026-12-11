@@ -14,6 +14,12 @@ PARAGRAPH = re.compile(
     r"^\s*(?:(\d{1,3})\.(?!\d)|\((\d{1,3})\))(?=\s|$)"
 )
 LETTER = re.compile(r"^\s*\(([a-z])\)(?=\s|$)", re.IGNORECASE)
+ROMAN = re.compile(
+    r"^\s*\((x|ix|iv|v?i{1,3}|v)\)(?=\s|$)", re.IGNORECASE
+)
+_WRAPPED_POINT_REFERENCE = re.compile(
+    r"(?i)\b(?:point|points|paragraph|paragraphs)\s*$"
+)
 # Official Journal citation footnotes often start with '(1) OJ L ...'.
 # They are NOT legislative paragraphs even when they look numbered.
 _OJ_CITATION_FOOTNOTE = re.compile(
@@ -45,29 +51,71 @@ def split_toc_units(text: str) -> list[Provision]:
         lines = article.text.split("\n")
         markers: list[tuple[int, str]] = []
         active_paragraph: str | None = None
+        active_letter: str | None = None
+        active_roman: str | None = None
         for i, line in enumerate(lines[1:], 1):
             if _OJ_CITATION_FOOTNOTE.match(line):
-                # Preserve the citation in the source unit for audit; the
-                # conservative PDF cleaning stage may exclude the complete
-                # bibliographic line from the exported legal text.
+                # Bibliographic citations are not legal paragraph labels.
                 continue
             pm = PARAGRAPH.match(line)
             lm = LETTER.match(line)
+            rm = ROMAN.match(line)
+            prefix = f"{base}.{active_paragraph}" if active_paragraph else base
             if pm:
                 num = pm.group(1) or pm.group(2)
                 active_paragraph = num
+                active_letter = None
+                active_roman = None
                 ref = f"{base}.{num}"
-            elif lm:
-                letter = lm.group(1).lower()
-                ref = (
-                    f"{base}.{active_paragraph}.{letter}"
-                    if active_paragraph else f"{base}.{letter}"
+            elif lm or rm:
+                token = (
+                    rm.group(1).lower() if rm is not None
+                    else lm.group(1).lower()
                 )
+                next_letter = (
+                    active_letter is not None
+                    and len(token) == 1
+                    and ord(token) == ord(active_letter) + 1
+                )
+                # Parenthesised (i), (ii), ... are nested Roman points,
+                # except (i) immediately after a top-level (h), which is
+                # alphabetically the next top-level letter. This also keeps
+                # Article 4(1)(i) and (ii) at the same hierarchical level.
+                roman_point = bool(
+                    rm is not None and (
+                        len(token) > 1
+                        or active_roman is not None
+                        or (active_letter is not None and not next_letter)
+                        or (active_letter is None and active_paragraph is not None)
+                    )
+                )
+                if roman_point:
+                    ref = (
+                        f"{prefix}.{active_letter}.{token}"
+                        if active_letter else f"{prefix}.{token}"
+                    )
+                    active_roman = token
+                elif lm:
+                    letter = lm.group(1).lower()
+                    if active_letter is not None and letter <= active_letter:
+                        # EUR-Lex PDFs may wrap "referred to in point (a)"
+                        # over a line break. A repeated/regressing marker
+                        # after 'point' is part of that sentence, not a new
+                        # legal subpoint. Preserve the complete source line.
+                        if i > 0 and _WRAPPED_POINT_REFERENCE.search(
+                            lines[i - 1].strip()
+                        ):
+                            continue
+                        raise ValueError(
+                            "Ambiguous repeated letter point; inspect source."
+                        )
+                    active_letter = letter
+                    active_roman = None
+                    ref = f"{prefix}.{letter}"
+                else:
+                    continue
             else:
                 continue
-            # Every numbered paragraph keeps a full hierarchical reference,
-            # including the first one: 1.1, 1.2, 1.2.a, and so forth.
-            # The article heading and title remain in the first row's text.
             markers.append((i, ref))
 
         if not markers:
