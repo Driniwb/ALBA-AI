@@ -202,6 +202,29 @@ _OJ_BIBLIOGRAPHY_LINE = re.compile(
     r"(?i)^\s*\(\s*\d{1,3}\s*\)\s+OJ\s+[LC]\s+"
     r"[A-Z0-9/–—., \t]+,\s*\d{1,2}\.\d{1,2}\.\d{4},\s*p\.\s*\d+[.\s]*$"
 )
+# Official Journal page furniture may wrap across several extracted lines.
+# Require the complete date, series/page number and publisher name, in
+# either order, rather than deleting a substantive citation in a sentence.
+_OJ_DATE = r"\d{1,2}\.\d{1,2}\.\d{4}"
+_OJ_PAGE = r"[LC]\s*\d+/\d+"
+_OJ_PUBLISHER = r"Official Journal of the European Union"
+_OJ_LANG = r"(?:(?:EN|SQ)\s+)?"
+_OJ_COMBINED = re.compile(
+    rf"(?i)^(?:{_OJ_LANG}{_OJ_PAGE}\s+{_OJ_LANG}{_OJ_PUBLISHER}"
+    rf"\s+{_OJ_LANG}{_OJ_DATE}(?:\s+(?:EN|SQ))?"
+    rf"|{_OJ_LANG}{_OJ_DATE}\s+{_OJ_LANG}{_OJ_PUBLISHER}"
+    rf"\s+{_OJ_LANG}{_OJ_PAGE}(?:\s+(?:EN|SQ))?)$"
+)
+_PDF_LEGAL_MARKER = re.compile(
+    r"^\s*(?:\d{1,3}\.(?!\d)|\(\s*(?:\d{1,3}|[a-z]|[ivxlcdm]{2,8})\s*\)"
+    r"|[—–•])(?=\s|$)", re.I
+)
+_PDF_STRUCTURE_HEADING = re.compile(
+    r"^(?:CHAPTER|SECTION|TITLE|KAPITULLI|SEKSIONI|TITULLI)"
+    r"\s+(?:[IVXLCDM]+|\d+)\b", re.I
+)
+
+
 _ENACTING_FORMULA = re.compile(
     r"(?i)\b(?:HAVE|HAS)\s+ADOPTED\s+THIS\s+(?:DIRECTIVE|DECISION|REGULATION)\b"
     r"|\b(?:KANË|KA)\s+MIRATUAR\s+KËTË\s+(?:DIREKTIVË|VENDIM|RREGULLORE)\b"
@@ -211,17 +234,84 @@ _ENACTING_FORMULA = re.compile(
 def clean_eurlex_pdf_text(text: str) -> tuple[str, tuple[str, ...]]:
     """Remove only unmistakable EUR-Lex page furniture, retaining an audit trail."""
     kept, removed = [], []
-    for line in _clean_newlines(text).split("\n"):
-        stripped = line.strip()
-        if (
-            PDF_PAGE_MARKER.fullmatch(stripped)
-            or _EURLEX_LAYOUT_LINE.fullmatch(stripped)
-            or _OJ_BIBLIOGRAPHY_LINE.fullmatch(stripped)
-        ):
-            removed.append(line)
+    lines = _clean_newlines(text).split("\n")
+    i = 0
+    while i < len(lines):
+        # Match complete furniture even if pypdf wrapped it across lines.
+        # Prefer the longest complete match; never delete a partial citation.
+        width = 0
+        for n in range(min(5, len(lines) - i), 0, -1):
+            chunk = lines[i:i + n]
+            if any(not line.strip() for line in chunk):
+                continue
+            joined = " ".join(line.strip() for line in chunk)
+            if (
+                _OJ_COMBINED.fullmatch(joined)
+                or _OJ_BIBLIOGRAPHY_LINE.fullmatch(joined)
+                or (n == 1 and (
+                    PDF_PAGE_MARKER.fullmatch(joined)
+                    or _EURLEX_LAYOUT_LINE.fullmatch(joined)
+                ))
+            ):
+                width = n
+                break
+        if width:
+            removed.extend(lines[i:i + width])
+            i += width
         else:
-            kept.append(line)
+            kept.append(lines[i])
+            i += 1
     return "\n".join(kept), tuple(removed)
+
+
+def reflow_pdf_article_text(text: str) -> str:
+    """Join visual PDF line wraps without rewriting any legal words.
+
+    Keep numbered points, blank paragraph boundaries, article/title lines,
+    structural headings and probable unnumbered paragraph starts. Annexes
+    and tabular text are intentionally not reflowed by the caller.
+    """
+    if "\t" in text or re.search(r"(?m)\S {3,}\S", text):
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    for i, raw in enumerate(lines):
+        line = raw.strip()
+        if not line:
+            if out and out[-1]:
+                out.append("")
+            continue
+        previous = out[-1] if out else ""
+        after_article = bool(previous and ARTICLE_HEADING.fullmatch(previous))
+        # A short title immediately following a standalone article heading
+        # stays separate from its body, even for an unnumbered article.
+        after_title = bool(
+            len(out) >= 2 and ARTICLE_HEADING.fullmatch(out[-2])
+            and previous and not _PDF_LEGAL_MARKER.match(previous)
+            and len(previous) <= 110 and not previous.endswith((".", ";", ":"))
+        )
+        preserve = (
+            not previous or after_article or after_title
+            or ARTICLE_HEADING.fullmatch(line)
+            or ANNEX_HEADING.fullmatch(line)
+            or _PDF_STRUCTURE_HEADING.match(line)
+            or _PDF_STRUCTURE_HEADING.match(previous)
+            or _PDF_LEGAL_MARKER.match(line)
+            or previous.endswith(":")
+            # The PDF text layer does not reliably distinguish a new
+            # unnumbered paragraph from a new sentence. Keep this boundary
+            # rather than risk merging distinct legal paragraphs.
+            or (previous.endswith((".", "!", "?")) and line[0].isupper())
+        )
+        if preserve:
+            out.append(line)
+        elif re.search(r"\w-$", previous) and line[0].islower():
+            # Preserve the original hyphen (e.g. third-country).
+            out[-1] += line
+        else:
+            out[-1] += " " + line
+    return "\n".join(out).strip()
+
 
 def split_provisions(text: str) -> list[Provision]:
     """Make Article/Annex rows, retaining preamble and all extracted text.
