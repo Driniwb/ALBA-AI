@@ -69,7 +69,7 @@ def critical_translation_issues(
         issues.append("U gjeneruan karaktere nga alfabete të papritura.")
     if Counter(_NUMBERS.findall(source)) != Counter(_NUMBERS.findall(translated)):
         issues.append("Numrat dhe referencat numerike nuk përputhen me burimin.")
-    if len(translated) < max(10, len(source) * 0.22):
+    if len(translated.strip()) < max(1, len(source.strip()) * 0.22):
         issues.append("Teksti i përkthyer duket i ndërprerë ose i shkurtuar.")
     if translated.lstrip().startswith(("###", "Përkthimi:", "Translation:")):
         issues.append("Modeli ka kthyer shpjegim ose formatim, jo vetëm dispozitën.")
