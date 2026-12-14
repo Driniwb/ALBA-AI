@@ -255,6 +255,16 @@ with patch.object(toc_analysis_ui, "_local_reference",
         self.assertEqual(t.rows[4].cells[2].text,"1.2")
         self.assertIn("1.2. Draft B (projektakt)",t.rows[0].cells[2].text)
 
+    def test_albanian_letter_numbering_matches_national_source(self):
+        from toc_units import split_toc_units
+        text=("Neni 3\nFusha e zbatimit\n3. Ky ligj nuk zbatohet:\n"
+              "a) rasti i parë;\nb) rasti i dytë;\nc) rasti i tretë;\n"
+              "ç) rasti i katërt;\nd) rasti i pestë;\ndh) rasti i gjashtë.")
+        items=split_toc_units(text)
+        self.assertEqual([u.reference for u in items],
+            ["3.3","3.3.a","3.3.b","3.3.c","3.3.ç","3.3.d","3.3.dh"])
+        self.assertEqual("\n".join(u.text for u in items),text)
+
     def test_candidate_limit_is_not_complete_corpus(self):
         large=[Evidence(f"D1U{i}","Law","1",f"Provision {i}","file") for i in range(50)]
         selected,complete=candidates_for(self.units[0],"",large)
