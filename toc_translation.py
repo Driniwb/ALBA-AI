@@ -12,6 +12,7 @@ import requests
 
 from toc_builder import Provision
 from toc_quality import TocQualityError, critical_translation_issues
+from toc_glossary import glossary_prompt
 from privacy_guard import BLOCK_NOTICE_SQ, scan_text_fields
 
 MODEL = "@cf/google/gemma-4-26b-a4b-it"
@@ -187,7 +188,7 @@ def translate_unit(
                         {"role": "system", "content": (
                             SYSTEM_TRANSLATE_EN if target_language == "en"
                             else SYSTEM_TRANSLATE
-                        )},
+                        ) + glossary_prompt(source_chunk, target_language)},
                         {"role": "user", "content": (
                             (
                                 "Reference (context only; do not append separately): "
