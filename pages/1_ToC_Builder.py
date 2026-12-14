@@ -15,7 +15,7 @@ import streamlit as st
 from toc_workflow import prepare_toc, export_word, TocImportError
 from toc_instruments import identify_pdf_instruments, extract_pdf_instrument
 from privacy_guard import screen_upload
-from toc_translation import translate_unit
+from toc_bilingual import translate_reviewed, TRANSLATION_REVISION
 from toc_quality import TocQualityError
 from privacy_guard import BLOCK_NOTICE, scan_text_fields
 from ui_copy import friendly_error
@@ -47,7 +47,7 @@ def _load_analysis_ui():
     module = importlib.import_module("toc_analysis_ui")
     def compatible(value):
         return (
-            getattr(value, "UI_REVISION", 0) >= 11
+            getattr(value, "UI_REVISION", 0) >= 12
             and callable(getattr(value, "render_analysis_inputs", None))
             and callable(getattr(value, "render_analysis", None))
             and {"scope", "files"}.issubset(
@@ -232,7 +232,7 @@ if not account_id or not api_token:
     st.error("Përkthimi AI nuk është i konfiguruar në ALBA.")
     st.stop()
 
-selected_translation = ("v6", prepared.source_id, output_language)
+selected_translation = ("v6", TRANSLATION_REVISION, prepared.source_id, output_language)
 if st.session_state.get("toc_single_source_id") != selected_translation:
     st.session_state["toc_single_source_id"] = selected_translation
     st.session_state["toc_single_translations"] = {}
@@ -264,7 +264,7 @@ if pending:
         with st.spinner(f"Po përkthehet direktiva në {output_choice}…"):
             for unit in pending[:3]:
                 try:
-                    result, checks = translate_unit(
+                    result, checks = translate_reviewed(
                         unit, account_id=account_id, api_token=api_token,
                         target_language=output_language,
                     )
