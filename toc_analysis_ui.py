@@ -6,12 +6,14 @@ from toc_analysis import national_evidence, analyse_unit, export_analysis
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
+UI_REVISION = 2
+
 def render_analysis_inputs():
     """Show national uploads before any EU import or translation can stop the page."""
     full = st.toggle("Full ToC Analysis — analizë e plotë juridike",
         value=False,key="toc_full_mode")
-    st.caption("Aktivizo për të plotësuar të shtatë kolonat. Pa aktivizim, krijohet vetëm ana e BE-së.")
     if not full:
+        st.session_state["toc_legal_running"]=False
         return None, []
     scope=st.radio("Objekti i analizës",[
         "Legjislacioni në fuqi",
@@ -43,6 +45,11 @@ def national_reference_from_text(text):
     title=re.match(r'[\s,]*[“"]([^”"\n]{3,250})[”"]',tail)
     if title:
         label += " “"+title.group(1)+"”"
+    else:
+        # A cover title introduced by a standalone Mbi is also explicit.
+        cover=re.match(r"\s*Mbi[ \t]*\n(?P<title>[^\n]+(?:\n[ \t]*[^\n]+){0,3})",tail,re.I)
+        if cover:
+            label += " "+" ".join(cover.group(0).split())
     return label
 
 
@@ -61,6 +68,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         return
     st.subheader("Analiza e përputhshmërisë")
     if not files:
+        st.session_state["toc_legal_running"]=False
         st.caption("Ngarko aktet shqiptare.")
         st.button("Krijo ToC",disabled=True,key="toc_start_analysis",type="primary")
         return
@@ -106,6 +114,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         st.warning(problem)
     ready=not problems and len(descriptors)==len(files)
     if not ready:
+        st.session_state["toc_legal_running"]=False
         st.button("Krijo ToC",disabled=True,key="toc_start_analysis",type="primary")
         return
     consent_key=hashlib.sha256(repr((prepared.source_id,scope,[(d[2],d[3]) for d in descriptors])).encode()).hexdigest()[:20]
