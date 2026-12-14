@@ -17,6 +17,11 @@ PARAGRAPH = re.compile(
 # its source order for the ToC, without pretending they appear in the act.
 DASH_ITEM = re.compile(r"^[ \t]*[-—–•][ \t]+\S")
 LETTER = re.compile(r"^\s*\(([a-z])\)(?=\s|$)", re.IGNORECASE)
+_AL_LETTERS = tuple("a b c ç d dh e ë f g gj h i j k l ll m n nj o p q r rr s sh t th u v x xh y z zh".split())
+_AL_TOKEN = "|".join(sorted(_AL_LETTERS,key=len,reverse=True))
+_AL_LETTER = re.compile(r"^\s*(?:\((" + _AL_TOKEN + r")\)|(" + _AL_TOKEN + r")\))(?=\s|$)",re.I)
+def _letter_order(letter, albanian):
+    return _AL_LETTERS.index(letter) if albanian and letter in _AL_LETTERS else ord(letter) if len(letter)==1 else -1
 ROMAN = re.compile(
     r"^\s*\((x|ix|iv|v?i{1,3}|v)\)(?=\s|$)", re.IGNORECASE
 )
@@ -51,6 +56,7 @@ def split_toc_units(text: str) -> list[Provision]:
             continue
 
         base = match.group(1) if match else article.reference
+        albanian=bool(re.match(r"(?i)^(?:Neni|ANEKSI|ANEKS|SHTOJCA)\s",article.reference))
         lines = article.text.split("\n")
         markers: list[tuple[int, str]] = []
         active_paragraph: str | None = None
@@ -63,7 +69,8 @@ def split_toc_units(text: str) -> list[Provision]:
                 # Bibliographic citations are not legal paragraph labels.
                 continue
             pm = PARAGRAPH.match(line)
-            lm = LETTER.match(line)
+            lm = (_AL_LETTER if albanian else LETTER).match(line)
+            letter_token = next((g.lower() for g in lm.groups() if g),None) if lm else None
             rm = ROMAN.match(line)
             prefix = f"{base}.{active_paragraph}" if active_paragraph else base
             if pm:
@@ -75,12 +82,11 @@ def split_toc_units(text: str) -> list[Provision]:
             elif lm or rm:
                 token = (
                     rm.group(1).lower() if rm is not None
-                    else lm.group(1).lower()
+                    else letter_token
                 )
                 next_letter = (
                     active_letter is not None
-                    and len(token) == 1
-                    and ord(token) == ord(active_letter) + 1
+                    and _letter_order(token,albanian) == _letter_order(active_letter,albanian) + 1
                 )
                 # Parenthesised (i), (ii), ... are nested Roman points,
                 # except (i) immediately after a top-level (h), which is
@@ -101,8 +107,8 @@ def split_toc_units(text: str) -> list[Provision]:
                     )
                     active_roman = token
                 elif lm:
-                    letter = lm.group(1).lower()
-                    if active_letter is not None and letter <= active_letter:
+                    letter = letter_token
+                    if active_letter is not None and _letter_order(letter,albanian) <= _letter_order(active_letter,albanian):
                         # EUR-Lex PDFs may wrap "referred to in point (a)"
                         # over a line break. A repeated/regressing marker
                         # after 'point' is part of that sentence, not a new
