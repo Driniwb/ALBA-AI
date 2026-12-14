@@ -185,21 +185,32 @@ _EXPLICIT_IBAN = re.compile(
 )
 
 
+# Fixed lengths for common European IBAN countries, plus Albania and
+# neighbouring banking jurisdictions. Explicitly labelled IBANs are
+# independently screened even if a country is absent here.
+_IBAN_LENGTHS = dict(
+    AL=28, AD=24, AT=20, BE=16, BA=20, BG=22, CH=21, CY=28,
+    CZ=24, DE=22, DK=18, EE=20, ES=24, FI=18, FR=27, GB=22,
+    GE=22, GI=23, GR=27, HR=21, HU=28, IE=22, IS=26, IT=27,
+    LI=21, LT=20, LU=20, LV=21, MC=27, MD=24, ME=22, MK=19,
+    MT=31, NL=18, NO=15, PL=28, PT=25, RO=24, RS=22, SE=24,
+    SI=19, SK=24, SM=27, TR=26, UA=29, VA=22, XK=20,
+    AE=23, BH=22, BR=29, CR=22, DO=28, EG=29, IL=23, IQ=23,
+    JO=30, KW=30, KZ=20, LB=28, MA=28, MU=30, PK=24, QA=29,
+    SA=24, TN=24, TL=23, VG=24,
+)
+
+
 def _valid_iban_candidate(value: str) -> bool:
     compact = re.sub(r"[^A-Z0-9]", "", value.upper())
-    # Try plausible prefixes because PDF extraction can put a following
-    # word on the same line. Validate the checksum, not merely the shape.
-    for size in range(15, min(34, len(compact)) + 1):
-        iban = compact[:size]
-        # The Albanian IBAN has a fixed length of 28 characters.
-        if iban.startswith("AL") and size != 28:
-            continue
-        rotated = iban[4:] + iban[:4]
-        digits = "".join(str(ord(ch)-55) if ch.isalpha() else ch
-                         for ch in rotated)
-        if digits and int(digits) % 97 == 1:
-            return True
-    return False
+    size = _IBAN_LENGTHS.get(compact[:2], 0)
+    if not size or len(compact) < size:
+        return False
+    iban = compact[:size]
+    rotated = iban[4:] + iban[:4]
+    digits = "".join(str(ord(ch)-55) if ch.isalpha() else ch
+                     for ch in rotated)
+    return int(digits) % 97 == 1
 
 
 def _public_legal_scan(text: str) -> ScanResult:
