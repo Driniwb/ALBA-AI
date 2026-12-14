@@ -36,7 +36,6 @@ def document_layout(filename,data,text):
     if not filename.lower().endswith(".docx"):
         return Layout()
     from docx import Document
-    from docx.oxml.ns import qn
     doc=Document(BytesIO(data))
     parts=[];paragraphs=set();tables=[];rows=[];cursor=0;complex_tables=False
     for block in doc.iter_inner_content():
@@ -123,7 +122,7 @@ def _enacting_units(text):
     stop=attach.start() if attach else first_article
     body=tail[:stop]
     numbered=[(i,PARAGRAPH.match(line)) for i,line in _lines(body) if PARAGRAPH.match(line)]
-    if not numbered or numbered[0][1].group(1) not in ("1",None) or (numbered[0][1].group(1) or numbered[0][1].group(2))!="1":
+    if not numbered or (numbered[0][1].group(1) or numbered[0][1].group(2))!="1":
         return [],text
     if body[:numbered[0][0]].strip():
         return [],text
@@ -150,7 +149,7 @@ def _refine(unit,start,layout):
     match=re.fullmatch(r"(\d+[a-z]?)\.a",base,re.I)
     if match:
         for pos,line in lines:
-            if pos and re.match(r"^\s*(?:\(a\)|a\))\s",line,re.I) and text[:pos].rstrip().endswith(":"):
+            if pos and re.match(r"^\s*(?:\(a\)|a\))\s",line,re.I) and text[:pos].rstrip().endswith(":") and _MODAL.search(text[:pos]):
                 cuts.append((pos,ref))
                 ref=match.group(1)
                 break
@@ -164,7 +163,9 @@ def _refine(unit,start,layout):
                 continue
             m=_DECIMAL.match(line)
             if m:
-                cuts.append((pos,namespace+"."+m.group(1)))
+                new_ref=namespace+"."+m.group(1)
+                if new_ref!=ref:
+                    cuts.append((pos,new_ref))
     # Word paragraph starts are genuine layout boundaries. Split only
     # independent, modal-bearing paragraphs after a complete sentence.
     # Never split titles, explicit list markers, table rows or clauses
@@ -204,6 +205,7 @@ def _refine(unit,start,layout):
             previous=left.rsplit("\n",1)[-1]
             if (_ABBREV.search(left) or re.search(r"\b\d+\.$",left) or
                 not _MODAL.search(previous) or not _MODAL.search(right) or
+                re.match(r"^(?:Article|Neni|Annex|Shtojca)\s+\d",right,re.I) or
                 len(previous.split())<4 or len(right.split())<4):
                 continue
             sentence_number+=1
