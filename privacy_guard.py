@@ -157,6 +157,83 @@ def _valid_card(number: str) -> bool:
     return total % 10 == 0
 
 
+# Public legal texts often include unfilled model forms and official contact
+# points. These exceptions apply only to screening, never to source/export text.
+_PUBLIC_ROLE_EMAIL = re.compile(
+    r"(?i)^(?:info|kontakt|contact|enquiries|inquiries|helpdesk|support|"
+    r"secretariat|sekretaria|zyra|office|registry|protokolli|"
+    r"communications|press|media|dpo|edpb|eur-lex)"
+    r"(?:[._-][a-z]{2,20})?@"
+    r"(?:[a-z0-9-]+\.)*(?:gov\.al|europa\.eu)$"
+)
+_FORM_PLACEHOLDER = re.compile(
+    r"(?im)(?:[:=#-])[ \t]*(?:[._…–—-]{2,}|"
+    r"\[(?:name|surname|emri|mbiemri|insert|plotëso|date|data|"
+    r"number|numri|address|adresa|signature|nënshkrimi)\]|"
+    r"<(?:name|surname|date|number|address)>|[xX]{3,})"
+    r"[ \t]*(?=$|[;\n])"
+)
+# An IBAN-like string in a law may instead be a language/page identifier.
+# Require a valid checksum OR an explicitly labelled plausible bank number.
+# General document screening keeps its original conservative regex.
+_LEGAL_IBAN = re.compile(
+    r"(?<!\w)[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}(?!\w)"
+)
+_EXPLICIT_IBAN = re.compile(
+    r"\bIBAN[ \t]*[:=]?[ \t]+[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}(?!\w)",
+    re.I
+)
+
+
+def _valid_iban_candidate(value: str) -> bool:
+    compact = re.sub(r"[^A-Z0-9]", "", value.upper())
+    # Try plausible prefixes because PDF extraction can put a following
+    # word on the same line. Validate the checksum, not merely the shape.
+    for size in range(15, min(34, len(compact)) + 1):
+        iban = compact[:size]
+        # The Albanian IBAN has a fixed length of 28 characters.
+        if iban.startswith("AL") and size != 28:
+            continue
+        rotated = iban[4:] + iban[:4]
+        digits = "".join(str(ord(ch)-55) if ch.isalpha() else ch
+                         for ch in rotated)
+        if digits and int(digits) % 97 == 1:
+            return True
+    return False
+
+
+def _public_legal_scan(text: str) -> ScanResult:
+    # Exempt only exact empty form placeholders and role-based official
+    # mailboxes. Named/personal email addresses remain blocked.
+    # Preserve all original source text for translation and Word output.
+    if any(not _PUBLIC_ROLE_EMAIL.fullmatch(m.group())
+           for m in EMAIL.finditer(text)):
+        return ScanResult(True, "personal_contact")
+    # Remove just the empty field's separator from the screening copy so a
+    # following label is not interpreted as a value on the next line.
+    screened = _FORM_PLACEHOLDER.sub("", text)
+    if CLASSIFICATION_LABEL.search(text):
+        return ScanResult(True, "confidential_classification")
+    if CREDENTIALS.search(text) or PRIVATE_KEY_BLOCK.search(text):
+        return ScanResult(True, "credentials")
+    if (
+        _EXPLICIT_IBAN.search(text)
+        or any(_valid_iban_candidate(m.group())
+               for m in _LEGAL_IBAN.finditer(text))
+        or any(_valid_card(m.group()) for m in CARD_CANDIDATE.finditer(text))
+    ):
+        return ScanResult(True, "financial_identifier")
+    if (
+        AL_NID.search(text.upper()) or PERSONAL_PHONE.search(text)
+        or PERSONAL_FINANCE.search(text)
+        or any(pattern.search(screened) for pattern in (
+            LABELED_ID, LABELED_PERSON, LABELED_ADDRESS, PRIVATE_CASE_LABEL,
+        ))
+    ):
+        return ScanResult(True, "personal_identifier")
+    return ScanResult(False)
+
+
 def scan_text(text: str, *, public_legal: bool = False) -> ScanResult:
     """Screen without exposing matches; allow normative vocabulary in public acts.
 
@@ -167,6 +244,8 @@ def scan_text(text: str, *, public_legal: bool = False) -> ScanResult:
         return ScanResult(True, "uninspectable_text")
     if not text:
         return ScanResult(False)
+    if public_legal:
+        return _public_legal_scan(text)
     hard_patterns = (
         EMAIL, AL_NID, IBAN, PERSONAL_PHONE, LABELED_ID,
         LABELED_PERSON, PERSONAL_FINANCE, CREDENTIALS,
@@ -526,8 +605,9 @@ def screen_upload(
                 )
         if len(text) > max_chars:
             return AttachmentResult(True, reason="too_much_text")
-        if scan_text(text, public_legal=public_legal).blocked:
-            return AttachmentResult(True, reason="sensitive_pattern")
+        result = scan_text(text, public_legal=public_legal)
+        if result.blocked:
+            return AttachmentResult(True, reason=result.reason or "sensitive_pattern")
         return AttachmentResult(False, text=text, warning=warning)
     except Exception:
         return AttachmentResult(True, reason="uninspectable_file")
@@ -565,6 +645,11 @@ def upload_block_message(reason: str) -> str:
             "i enkriptuar, me faqe pa tekst ose me format të pambështetur. "
             "Përdorni dokument me tekst të lexueshëm në PDF, DOCX, XLSX ose PPTX."
         ),
+        "personal_contact": "U identifikua një adresë kontakti që nuk njihet si kontakt publik institucional. Kontrolloni burimin para ngarkimit.",
+        "personal_identifier": "Dokumenti përmban një identifikues ose fushë personale të plotësuar; kontrolloni formularët dhe anekset.",
+        "financial_identifier": "Dokumenti përmban një identifikues financiar të mundshëm; kontrolloni numrat e llogarive.",
+        "credentials": "Dokumenti përmban të dhëna të mundshme autentikimi. Mos ngarkoni kredenciale.",
+        "confidential_classification": "Dokumenti ka një shënim klasifikimi konfidencial. Përdorni versionin publik.",
         "sensitive_pattern": BLOCK_NOTICE,
         "filename": BLOCK_NOTICE,
     }
