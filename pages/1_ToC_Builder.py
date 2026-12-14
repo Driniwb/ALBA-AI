@@ -24,10 +24,6 @@ from ui_theme import apply_theme
 st.set_page_config(page_title="ALBA | ToC Builder", page_icon="📄", layout="wide")
 apply_theme("TOC")
 st.title("ToC Builder")
-st.caption(
-    "Ngarko një akt të BE-së (direktivë, rregullore ose vendim) në PDF ose Word. "
-    "Përzgjidh gjuhën e ToC. Preambula nuk futet në tabelë."
-)
 
 # Select the Word output language BEFORE any upload or processing.
 # The control must stay visible even when a PDF fails to import.
@@ -38,11 +34,6 @@ output_choice = st.radio(
     key="toc_output_language",
 )
 output_language = "sq" if output_choice == "Shqip" else "en"
-st.caption(
-    "Gjuha e dokumentit burimor identifikohet automatikisht. "
-    "Nëse ndryshon nga gjuha e zgjedhur, ALBA përdor përkthim AI, "
-    "i cili kërkon kontroll juridik."
-)
 
 source = st.file_uploader(
     "Ngarko aktin e BE-së",
@@ -56,7 +47,7 @@ def _load_analysis_ui():
     module = importlib.import_module("toc_analysis_ui")
     def compatible(value):
         return (
-            getattr(value, "UI_REVISION", 0) >= 3
+            getattr(value, "UI_REVISION", 0) >= 4
             and callable(getattr(value, "render_analysis_inputs", None))
             and callable(getattr(value, "render_analysis", None))
             and {"scope", "files"}.issubset(
@@ -172,7 +163,6 @@ if st.session_state.get("toc_prepared_source") != file_id:
         # The message is a fixed, reviewed explanation, not an echo of the
         # uploaded text, source file path or a raw parser exception.
         st.error(str(exc))
-        st.caption("The document stays on this session until you choose an AI translation.")
         st.stop()
     except (ValueError, AssertionError) as exc:
         st.error(friendly_error(exc, context="toc"))
@@ -194,10 +184,15 @@ if any(note.startswith("Identiteti i aktit nuk u konfirmua")
         "Shfaqet emri i skedarit, jo një numër i marrë nga citimet. "
         "Kontrolloni dokumentin origjinal."
     )
-if prepared.warnings:
-    with st.expander("Detaje teknike"):
-        for note in prepared.warnings:
-            st.write(note)
+# Routine extraction diagnostics are kept in the exported draft, not the UI.
+# Preserve warnings that materially affect completeness or legal identity.
+for note in prepared.warnings:
+    if any(marker in note.casefold() for marker in (
+        "draft:", "cannot be reproduced", "cannot be preserved",
+        "cannot be read", "unreadable", "omitted images",
+        "nuk mund të riprodho", "nuk mund të lexo",
+    )):
+        st.warning(note)
 
 if prepared.language == output_language:
     # Direct copy in the requested output language: no AI needed.
