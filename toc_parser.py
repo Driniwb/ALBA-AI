@@ -283,7 +283,7 @@ def split_document_units(text,*,filename="",data=None,national=False):
             annex_namespace=found.group(0)
         elif annex_namespace and re.match(r"(?i)^(?:(?:Neni|Article)\s+)?\d",unit.reference):
             # Articles explicitly inside an annex are not main-act articles.
-            unit=Provision(annex_namespace+"."+_refbase(unit.reference),unit.text)
+            unit=Provision(annex_namespace+" / Article "+_refbase(unit.reference),unit.text)
         out.extend(_refine(unit,start,layout))
     if text[cursor:].strip():
         raise AssertionError("Unmapped source text")
