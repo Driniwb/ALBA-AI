@@ -305,7 +305,7 @@ If complete=false, give a concrete issue. No claims of Commission approval."""
 
 def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                             corpus_confirmed=False,language="sq",post=None,
-                            eu_context="",retrieval_index=None):
+                            eu_context="",retrieval_index=None,eu_act=""):
     from toc_legal_rules import (
         DecisionValidationError,parse_requirements,parse_assessments,reconcile,
     )
@@ -320,7 +320,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
     if not account or not token:
         raise ValueError("AI service is not configured")
     post=post or requests.post
-    base={"eu_reference":unit.reference,"eu_source":unit.text,
+    base={"eu_act_source_label":eu_act,"eu_reference":unit.reference,"eu_source":unit.text,
           "scope":scope,"comment_language":language,
           "eu_article_context_not_a_separate_assessment":eu_context}
     def call(rules,data):
