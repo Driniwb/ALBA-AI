@@ -35,7 +35,7 @@ class TocAnalysisTests(unittest.TestCase):
         table=Document(BytesIO(result)).tables[0]
         self.assertEqual(len(table.columns),7)
         self.assertEqual(table.rows[3].cells[1].text,self.units[0].text)
-        self.assertEqual(table.rows[3].cells[2].text,"Law A\n\nLaw B")
+        self.assertEqual(table.rows[3].cells[2].text,"1.1\n\n1.2")
         self.assertEqual(table.rows[3].cells[3].text,"1.1\n\n3.1")
         self.assertEqual(table.rows[3].cells[4].text,"\n\n".join(e.text for e in self.evidence))
         self.assertEqual(table.rows[3].cells[5].text,"F")
@@ -191,7 +191,7 @@ with patch.object(toc_analysis_ui, "_local_reference",
         self.assertFalse(app.button(key="toc_start_analysis").disabled)
         self.assertEqual(len(app.text_input),0)
 
-    def test_short_act_reference_and_numeric_articles(self):
+    def test_act_code_and_numeric_articles(self):
         full=("UDHËZIM Nr.6, datë 03.06.2010 Mbi shërbimet"
               " [Në fuqi (sipas objektit të zgjedhur)]")
         units=[Provision("Article 4","Article 4\nEU legal text"),self.units[1]]
@@ -203,11 +203,11 @@ with patch.object(toc_analysis_ui, "_local_reference",
             scope="Legjislacioni në fuqi",language="sq")))
         table=doc.tables[0]
         self.assertEqual(table.rows[3].cells[0].text,"4")
-        self.assertEqual(table.rows[3].cells[2].text,"Udhëzim nr. 6, datë 03.06.2010")
+        self.assertEqual(table.rows[3].cells[2].text,"1.1")
         self.assertEqual(table.rows[3].cells[3].text,"4; 4.2")
         self.assertEqual(table.rows[3].cells[4].text,"National text A\n\nNational text B")
         self.assertEqual(table.rows[3].cells[6].text,"—")
-        self.assertIn("Mbi shërbimet",table.rows[0].cells[2].text)
+        self.assertIn("1.1. UDHËZIM Nr.6, datë 03.06.2010 Mbi shërbimet",table.rows[0].cells[2].text)
         self.assertNotIn("[Në fuqi",table.rows[0].cells[2].text)
         self.assertEqual(table.rows[4].cells[6].text,"")
 
@@ -236,6 +236,24 @@ with patch.object(toc_analysis_ui, "_local_reference",
         self.assertEqual([u.reference for u in units],["6.[1]","6.[2]"])
         self.assertEqual("\n".join(u.text for u in units),source)
         self.assertEqual(reflow_pdf_article_text("Monitor com-\npliance and third-\ncountry operators."),"Monitor compliance and third-country operators.")
+
+    def test_act_codes_are_stable_and_grouped_in_catalogue_order(self):
+        evidence=[
+            Evidence("D1U1","Law A","Neni 16","A16","a.pdf"),
+            Evidence("D1U2","Law A","17.5","A17.5","a.pdf"),
+            Evidence("D2U1","Draft B [Projektakt]","14.10","B14.10","b.pdf"),
+            Evidence("D3U1","Law C","30.1.b","C30.1.b","c.pdf")]
+        blank=create_toc_using_template(built_in_blank_toc(),self.units,"Directive test")
+        result=export_analysis(blank,self.units,
+            {"1.1":Finding(("D3U1","D1U2","D2U1","D1U1"),"F","—"),
+             "2.1":Finding(("D2U1",),"F","—")},
+            evidence,scope="Projektakt",language="sq")
+        t=Document(BytesIO(result)).tables[0]
+        self.assertEqual(t.rows[3].cells[2].text,"1.1\n\n1.2\n\n1.3")
+        self.assertEqual(t.rows[3].cells[3].text,"16; 17.5\n\n14.10\n\n30.1.b")
+        self.assertEqual(t.rows[3].cells[4].text,"A16\n\nA17.5\n\nB14.10\n\nC30.1.b")
+        self.assertEqual(t.rows[4].cells[2].text,"1.2")
+        self.assertIn("1.2. Draft B (projektakt)",t.rows[0].cells[2].text)
 
     def test_candidate_limit_is_not_complete_corpus(self):
         large=[Evidence(f"D1U{i}","Law","1",f"Provision {i}","file") for i in range(50)]
