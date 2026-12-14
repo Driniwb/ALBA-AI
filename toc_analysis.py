@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 9
+ANALYSIS_REVISION = 10
 
 @dataclass(frozen=True)
 class Evidence:
@@ -446,7 +446,8 @@ def _write_cell(cell, value, *, size=9):
         for run in p.runs:
             run.font.size=Pt(size)
 
-def export_analysis(blank_word,units,findings,evidence,*,scope,language):
+def export_analysis(blank_word,units,findings,evidence,*,scope,language,
+                    display_texts=None,display_labels=None,source_languages=None):
     doc=Document(BytesIO(blank_word))
     table=doc.tables[0]
     if len(table.columns)!=7 or len(table.rows)!=len(units)+3:
@@ -458,6 +459,33 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language):
     # Stable codes derived solely from document order, never from AI output.
     act_codes={key:f"1.{i}" for i,key in enumerate(catalogue,1)}
     evidence_order={e.id:i for i,e in enumerate(evidence)}
+    # Compatibility for direct/legacy callers; production UI always supplies
+    # the complete display layer. Never overwrite original evidence.
+    bilingual=display_texts is not None or display_labels is not None or source_languages is not None
+    if bilingual:
+        from toc_bilingual import validate_display_text,label_language,extra_issues
+        from toc_quality import critical_translation_issues,TocQualityError
+        if display_texts is None or display_labels is None or source_languages is None:
+            raise ValueError("Incomplete bilingual export data.")
+        required={eid for f in findings.values() for eid in f.ids}
+        if not required.issubset(display_texts) or not required.issubset(by_id):
+            raise ValueError("A selected national provision has no reviewed display text.")
+        if set(catalogue)!=set(display_labels) or set(catalogue)!=set(source_languages):
+            raise ValueError("A national act has no reviewed display label or source language.")
+        for eid in required:
+            e=by_id[eid]
+            validate_display_text(e,display_texts[eid],source_languages[(e.act,e.source)],language)
+        for key in catalogue:
+            full,_=act_identity(key[0])
+            label=display_labels[key]
+            if label_language(full,source_languages[key])==language:
+                if label!=full:
+                    raise ValueError("Original national act title was changed.")
+            else:
+                issues=critical_translation_issues(full,label,target_language=language)+extra_issues(full,label)
+                if issues:
+                    raise TocQualityError(issues,reference="Act title")
+
     expected=[]
     unresolved=("Kërkon verifikim juridik." if language=="sq" else "Legal verification required.")
     for i,unit in enumerate(units,3):
@@ -481,7 +509,7 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language):
             values=["\n\n".join(act_codes[k] for k in groups) or empty,
                     "\n\n".join("; ".join(dict.fromkeys(display_reference(e.reference) for e in items))
                                  for items in groups.values()) or empty,
-                    "\n\n".join("\n\n".join(e.text for e in items) for items in groups.values()) or empty,
+                    "\n\n".join("\n\n".join(display_texts[e.id] if bilingual else e.text for e in items) for items in groups.values()) or empty,
                     f.status,f.comment if f.status else (f.comment or unresolved)]
             if f.status=="F" and re.fullmatch(r"[-–—\s]*",values[4]):
                 values[4]="—"
@@ -501,7 +529,7 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language):
             version=" (draft)" if language=="en" else " (projektakt)"
         elif act.endswith("[Tekst i integruar i propozuar]"):
             version=" (proposed consolidated text)" if language=="en" else " (tekst i integruar i propozuar)"
-        labels.append(act_codes[key]+". "+full+version)
+        labels.append(act_codes[key]+". "+(display_labels[key] if bilingual else full)+version)
     heading=("Legjislacioni kombëtar" if language=="sq" else "National legislation")
     legend=("F – Plotësisht e harmonizuar\nP – Pjesërisht e harmonizuar\nN – Pa harmonizuar\nN/A – Jo e aplikueshme për përafrim" if language=="sq" else "F – Fully aligned\nP – Partially aligned\nN – Not aligned\nN/A – Not applicable for approximation")
     overall=("Shkalla e përgjithshme: për vlerësim juridik" if language=="sq" else "Overall degree of approximation: subject to legal review")
@@ -529,10 +557,12 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language):
     table.rows[0].cells[0].width=Cm(sum(widths[:2]))
     table.rows[0].cells[2].width=Cm(sum(widths[2:]))
     # Full titles remain in the header, not duplicated in body cells.
-    doc.add_paragraph("Burimet / Sources")
+    if bilingual:
+        doc.add_paragraph("Përkthimet janë drafte pune; teksti burimor mbetet referenca juridike." if language=="sq" else "Translations are working drafts; the supplied source text remains the legal reference.")
+    doc.add_paragraph("Burimet" if language=="sq" else "Sources")
     doc.add_paragraph(scope if language=="sq" else scope_en.get(scope,scope))
     for act,source in catalogue:
-        doc.add_paragraph(act_codes[(act,source)]+" — "+source)
+        doc.add_paragraph(act_codes[(act,source)]+" — "+(act_identity(act)[0]+" — " if bilingual else "")+source)
     out=BytesIO()
     doc.save(out)
     result=out.getvalue()
