@@ -89,6 +89,33 @@ def reference_key(ref):
     ref=re.sub(r"(?i)^(?:Article|Neni)\s+","",ref.strip())
     return re.sub(r"(?i)^(?:ANNEX|ANEKSI|ANEKS|SHTOJCA)\s+","annex ",ref).casefold()
 
+# An explicit external reference must identify a uniquely supplied act.
+# Similar titles or article numbers never establish a cross-act connection.
+_ACT_NUMBER=re.compile(r"(?i)\b(?:ligj(?:i|it)?|vendim(?:i|it)?|udh[ëe]zim(?:i|it)?|urdh[ëe]r(?:i|it)?|rregullore(?:s)?|law|decision|instruction|order|regulation)\s+(?:nr\.?\s*|no\.?\s*)?(\d+(?:[/\-]\d+)?)\b")
+_LINK=re.compile(r"(?i)\b(?:sipas|parashikuar në|përcaktuar në|në përputhje me|under|pursuant to|referred to in|in accordance with)\s+(?:neni|nenit|article)\s+(\d+[a-z]?)(?:\s*(?:\(\s*(\d+)\s*\)|(?:,?\s+pika|,?\s+paragraph)\s+(\d+)))?\b")
+_EXTERNAL=re.compile(r"(?i)^\s*(?:,?\s*(?:të|së|i|e|of)\s+)(?:ligj(?:i|it)?|vendim(?:i|it)?|udh[ëe]zim(?:i|it)?|urdh[ëe]r(?:i|it)?|rregullore(?:s)?|law|decision|instruction|order|regulation)\b")
+def linked_evidence(e,evidence):
+    for m in _LINK.finditer(e.text):
+        ref=m.group(1).casefold()
+        point=m.group(2) or m.group(3)
+        if point: ref+="."+point
+        target=(e.act,e.source)
+        tail=e.text[m.end():m.end()+160]
+        if _EXTERNAL.match(tail):
+            actno=_ACT_NUMBER.search(tail)
+            if not actno: continue
+            matches=set()
+            for hit in evidence:
+                label=_ACT_NUMBER.search(hit.act)
+                if label and label.group(1)==actno.group(1):
+                    matches.add((hit.act,hit.source))
+            if len(matches)!=1: continue
+            target=next(iter(matches))
+        for hit in evidence:
+            loc=reference_key(hit.reference)
+            if (hit.act,hit.source)==target and (loc==ref or loc.startswith(ref+".") or loc.startswith(ref+" [")):
+                yield hit
+
 def _cost(e):
     return len(e.text)+len(e.act)+len(e.reference)+180
 
@@ -230,18 +257,14 @@ class LegalIndex:
         for e in ranked[:8]: add(e)
         exact=next((e for e in ranked if reference_key(e.reference)==target),None)
         if exact: add(exact)
-        # Explicit national cross references only within the same supplied act.
-        # They are candidates, not proof that the referenced rule covers the EU unit.
+        # Explicit cross-references: same act by default; uniquely identified
+        # supplied external acts only. No inference from shared numbering.
         linked=0
         for e in list(result[:8]):
-            for ref in re.findall(r"(?i)\b(?:sipas|parashikuar në|përcaktuar në|në përputhje me|under|pursuant to|referred to in|in accordance with)\s+(?:neni|nenit|article)\s+(\d+[a-z]?)\b",e.text):
-                for hit in self.evidence:
-                    if (hit.source,hit.act)==(e.source,e.act) and (
-                        reference_key(hit.reference)==ref.casefold()
-                        or reference_key(hit.reference).startswith(ref.casefold()+".")
-                    ) and hit.id not in ids:
-                        add(hit);linked+=1
-                        if linked>=4: break
+            for hit in linked_evidence(e,self.evidence):
+                if hit.id not in ids:
+                    add(hit)
+                    if hit.id in ids: linked+=1
                 if linked>=4: break
             if linked>=4: break
         for e in ranked: add(e)
