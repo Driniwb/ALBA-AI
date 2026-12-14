@@ -56,7 +56,8 @@ def _load_analysis_ui():
     module = importlib.import_module("toc_analysis_ui")
     def compatible(value):
         return (
-            callable(getattr(value, "render_analysis_inputs", None))
+            getattr(value, "UI_REVISION", 0) >= 2
+            and callable(getattr(value, "render_analysis_inputs", None))
             and callable(getattr(value, "render_analysis", None))
             and {"scope", "files"}.issubset(
                 inspect.signature(value.render_analysis).parameters
@@ -193,14 +194,8 @@ if any(note.startswith("Identiteti i aktit nuk u konfirmua")
         "Shfaqet emri i skedarit, jo një numër i marrë nga citimet. "
         "Kontrolloni dokumentin origjinal."
     )
-st.caption(
-    "Numri i njësive operative tregon rreshtat e ToC "
-    "(nenet, paragrafët, pikat dhe anekset), jo numrin e neneve."
-)
-if prepared.excluded_preamble:
-    st.caption("Preambula / recitals përjashtohen nga ToC; nenet dhe anekset përfshihen.")
 if prepared.warnings:
-    with st.expander("Shënime për dokumentin"):
+    with st.expander("Detaje teknike"):
         for note in prepared.warnings:
             st.write(note)
 
@@ -223,8 +218,6 @@ if prepared.language == output_language:
             type="primary",
             use_container_width=True,
         )
-    else:
-        st.info("Full ToC: plotëso të dhënat e akteve kombëtare dhe nis analizën. Dokumenti i plotë eksportohet nga seksioni i analizës.")
     render_optional_analysis(prepared, document, {}, output_language)
     st.stop()
 
@@ -336,7 +329,5 @@ if analysis_scope is None:
         type="primary",
         use_container_width=True,
     )
-else:
-    st.info("Full ToC: plotëso të dhënat e akteve kombëtare dhe nis analizën. Dokumenti i plotë eksportohet nga seksioni i analizës.")
 
 render_optional_analysis(prepared, result, translations, output_language)
