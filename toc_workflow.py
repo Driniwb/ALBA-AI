@@ -18,7 +18,7 @@ from toc_media import extract_source_media, group_pictures_by_unit, SourcePictur
 from toc_template import built_in_blank_toc, create_toc_using_template
 from toc_translation import translated_provisions
 from toc_quality import require_translation_quality
-from toc_units import split_toc_units
+from toc_parser import split_document_units
 from toc_instruments import identify_pdf_instruments
 from privacy_guard import BLOCK_NOTICE_SQ, screen_upload, scan_text_fields, upload_block_message
 
@@ -241,7 +241,7 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
     ):
         raise TocImportError("multiple_instruments")
     try:
-        all_units = split_toc_units(extracted.text)
+        all_units = split_document_units(extracted.text, filename=filename, data=data)
     except (AssertionError, ValueError) as exc:
         if "more than 750" in str(exc):
             raise TocImportError("unit_limit") from exc
