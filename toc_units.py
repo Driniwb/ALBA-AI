@@ -27,7 +27,7 @@ _OJ_CITATION_FOOTNOTE = re.compile(
 )
 
 ARTICLE_NUM = re.compile(r"^(?:Article|Neni)\s+(\d+[a-z]?)\b", re.I)
-ANNEX_NUM = re.compile(r"^(?:ANNEX|ANEKSI|ANEKS)\s+([IVXLCDM]+|\d+)\b", re.I)
+ANNEX_NUM = re.compile(r"^(?:ANNEX|ANEKSI|ANEKS|SHTOJCA)\s+([IVXLCDM]+|\d+)\b", re.I)
 MAX_SELECTED_ARTICLES = 120
 
 
