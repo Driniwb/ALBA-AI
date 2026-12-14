@@ -4,13 +4,14 @@ import re
 import streamlit as st
 import importlib
 import toc_analysis
-if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 3:
+if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 4:
     toc_analysis = importlib.reload(toc_analysis)
 from toc_analysis import national_evidence, analyse_unit, export_analysis
+from toc_retrieval import LegalIndex
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 6
+UI_REVISION = 7
 
 def render_analysis_inputs():
     """Show national uploads before any EU import or translation can stop the page."""
@@ -111,7 +112,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         st.session_state["toc_legal_running"]=False
         st.session_state["toc_legal_error"]=False
         st.session_state["toc_legal_authorized"]=False
-        for field in ("toc_legal_evidence","toc_legal_descriptors","toc_legal_metadata"):
+        for field in ("toc_legal_evidence","toc_legal_descriptors","toc_legal_metadata","toc_retrieval_index"):
             st.session_state.pop(field,None)
     if not st.session_state.get("toc_legal_authorized"):
         st.caption("By selecting Create ToC, you authorise analysis of these public legal texts by Cloudflare Workers AI."
@@ -193,6 +194,13 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
     pending=[u for u in prepared.units if u.reference not in findings]
     st.caption(f"{len(evidence)} national provisions identified." if en else f"{len(evidence)} njësi kombëtare të identifikuara.")
     st.progress(len(findings)/len(prepared.units),text=(f"Analysed {len(findings)} / {len(prepared.units)} EU provisions" if en else f"Analizuar {len(findings)} / {len(prepared.units)} njësi të BE-së"))
+    retrieval=st.session_state.get("toc_retrieval_index")
+    if retrieval is not None and retrieval.mode=="fallback":
+        st.caption("Semantic search unavailable; using local legal search."
+                   if en else "Kërkimi semantik nuk është i disponueshëm; po përdoret kërkimi juridik lokal.")
+    elif retrieval is not None and retrieval.mode=="mixed":
+        st.caption("Long provisions also use local legal search."
+                   if en else "Për dispozitat e gjata përdoret edhe kërkimi juridik lokal.")
     if pending and not st.session_state["toc_legal_running"]:
         if st.session_state["toc_legal_error"]:
             st.error("Analiza u ndërpre (shërbimi AI ose kontrolli i evidencës). Rezultatet ekzistuese ruhen.")
@@ -205,6 +213,12 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         try:
             account=st.secrets.get("CLOUDFLARE_ACCOUNT_ID","")
             token=st.secrets.get("CLOUDFLARE_API_TOKEN","")
+            if "toc_retrieval_index" not in st.session_state:
+                with st.spinner("Indexing legal provisions…" if en else "Po indeksohen dispozitat juridike…"):
+                    index=LegalIndex(evidence).build_semantic(
+                        prepared.units,account=account,token=token)
+                st.session_state["toc_retrieval_index"]=index
+            index=st.session_state["toc_retrieval_index"]
             u=pending[0]
             base=re.match(r"^(?:Neni\s+)?(\d+[a-z]?)\b",u.reference,re.I)
             related=[v.text for v in prepared.units if v.reference!=u.reference and base and re.match(r"^(?:Neni\s+)?"+re.escape(base.group(1))+r"(?:\.|$)",v.reference,re.I)]
@@ -213,7 +227,8 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                 context=""  # avoid silently truncating a provision
             findings[u.reference]=analyse_unit(u,(translations or {}).get(u.reference,""),
                 evidence,account=account,token=token,scope=scope,
-                corpus_confirmed=confirmed,language=output_language,eu_context=context)
+                corpus_confirmed=confirmed,language=output_language,eu_context=context,
+                retrieval_index=index)
         except Exception:
             # Do not expose document text, credentials or remote errors.
             st.session_state["toc_legal_running"]=False
