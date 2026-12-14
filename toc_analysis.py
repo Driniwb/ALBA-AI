@@ -9,12 +9,13 @@ import re
 import requests
 from docx import Document
 from docx.shared import Cm, Pt
-from docx.oxml import OxmlElement
 from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT
 from privacy_guard import screen_upload, scan_text_fields
 from toc_builder import extract_document
 from toc_units import split_toc_units
 from toc_translation import API_ROOT, MODEL, extract_translation
+
+ANALYSIS_REVISION = 2
 
 @dataclass(frozen=True)
 class Evidence:
@@ -214,26 +215,34 @@ def analyse_unit(unit,translated_text,evidence,*,account,token,scope,
         "F, P, N or N/A; consider legal effect, accession and temporal scope."},
         {"role":"user","content":context+"\nDRAFT TO CHALLENGE:\n"+proposal}],account,token,post),
         selected,allow_negative=allow_negative)
-    if first.status!=review.status or set(first.ids)!=set(review.ids):
-        # Preserve evidence selected by both passes, but do not invent a status.
-        # A narrower second-pass set is rechecked independently before acceptance.
-        common=tuple(i for i in review.ids if i in first.ids)
-        if first.status==review.status and review.status in {"F","P"} and set(review.ids)<set(first.ids):
-            limited=[e for e in selected if e.id in review.ids]
-            final_context=json.dumps({"eu_reference":unit.reference,"eu_source":unit.text,
-                "scope":scope,"comment_language":language,"all_uploaded_units_in_context":False,
-                "candidates":[{"id":e.id,"act":e.act,"reference":e.reference,"text":e.text}
-                              for e in limited]},ensure_ascii=False)
-            if scan_text_fields(final_context,public_legal=True).blocked:
-                return Finding(common,"","")
-            final=validate_finding(_model([{"role":"system","content":RULES+"\nCan this minimal evidence alone establish the proposed coverage? Assess afresh."},
-                {"role":"user","content":final_context}],account,token,post),limited,allow_negative=False)
-            if final.status==review.status and set(final.ids)==set(review.ids):
-                review=final
-            else:
-                return Finding(common,"","")
-        else:
+    common=tuple(i for i in review.ids if i in first.ids)
+    if first.status!=review.status:
+        return Finding(common,"","")
+    if set(first.ids)!=set(review.ids) and not set(review.ids)<set(first.ids):
+        return Finding(common,"","")
+    # Even when two passes agree, check multi-provision mappings separately.
+    # This avoids exporting the entire corresponding national article just
+    # because all its paragraphs appeared in the interpretative context.
+    if review.status in {"F","P"} and (len(review.ids)>1 or set(first.ids)!=set(review.ids)):
+        limited=[e for e in selected if e.id in review.ids]
+        final_context=json.dumps({"eu_reference":unit.reference,"eu_source":unit.text,
+            "scope":scope,"comment_language":language,"all_uploaded_units_in_context":False,
+            "eu_article_context_not_a_separate_assessment":eu_context,
+            "candidates":[{"id":e.id,"act":e.act,"reference":e.reference,"text":e.text}
+                          for e in limited]},ensure_ascii=False)
+        if scan_text_fields(final_context,public_legal=True).blocked:
             return Finding(common,"","")
+        final=validate_finding(_model([{"role":"system","content":RULES+
+            "\nReassess this exact EU unit using the supplied evidence only. Remove every "
+            "ID that does not directly and indispensably contribute to the unit. "
+            "One sufficient paragraph is preferable to an entire article."},
+            {"role":"user","content":final_context}],account,token,post),limited,allow_negative=False)
+        if final.status==review.status and set(final.ids).issubset(review.ids):
+            review=final
+        else:
+            return Finding(tuple(i for i in common if i in final.ids),"","")
+    elif set(first.ids)!=set(review.ids):
+        return Finding(common,"","")
     # A shortlist cannot establish absence of alternative national coverage.
     if (not complete or not corpus_confirmed) and review.status in {"P","N"}:
         return Finding(review.ids,"","")
@@ -345,8 +354,7 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language):
     # Keep merged header widths consistent with underlying grid.
     table.rows[0].cells[0].width=Cm(sum(widths[:2]))
     table.rows[0].cells[2].width=Cm(sum(widths[2:]))
-    # Repeat only the column header block (Word requires contiguous top rows).
-    # Full titles remain in the first block, not duplicated in body cells.
+    # Full titles remain in the header, not duplicated in body cells.
     doc.add_paragraph("Burimet / Sources")
     doc.add_paragraph(scope if language=="sq" else scope_en.get(scope,scope))
     for act,source in catalogue:
