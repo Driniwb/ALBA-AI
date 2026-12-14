@@ -99,6 +99,48 @@ class TocAnalysisTests(unittest.TestCase):
         self.assertEqual(table.rows[4].cells[5].text,"")
         self.assertIn("verifikim",table.rows[4].cells[6].text)
 
+    def test_public_national_pdf_cover_image_and_shtojca(self):
+        from reportlab.pdfgen import canvas
+        from reportlab.lib.utils import ImageReader
+        from PIL import Image
+        from toc_analysis import national_evidence
+        out=BytesIO()
+        pdf=canvas.Canvas(out)
+        img=Image.new("RGB",(45,60),"black")
+        pdf.drawImage(ImageReader(img),280,700,width=30,height=40)
+        pdf.drawString(50,620,"UDHEZIM Nr. 6, date 03.06.2010")
+        pdf.showPage()
+        for y,line in enumerate([
+            "Neni 1","Qellimi","1. Autoriteti kompetent kontrollon zbatimin.",
+            "Neni 2","Mbikeqyrja","1. Autoriteti raporton.",
+            "SHTOJCA I","Kerkesat teknike","Kerkesa e pare.",
+            "SHTOJCA II","Kushtet","1. Certifikata duhet te permbaje:",
+            "(a) emrin e autoritetit;",
+            "(b) daten e leshimit.",
+        ]):
+            pdf.drawString(50,780-y*22,line)
+        pdf.save()
+        items=national_evidence("test.pdf",out.getvalue(),"Udhezim test",1)
+        refs=[e.reference for e in items]
+        self.assertIn("1.1",refs)
+        self.assertIn("SHTOJCA I",refs)
+        self.assertIn("SHTOJCA II.1.a",refs)
+        self.assertNotIn("UDHEZIM Nr.",items[0].text)
+
+    def test_old_oj_joined_footer_is_removed_but_normative_reference_remains(self):
+        from toc_builder import clean_eurlex_pdf_text
+        body="Publication shall take the form of references in the Official Journal of the European Union."
+        text=body+"\n31.3.2004 EN L 96/13Official Journal of the European Union\nL 96/14 EN 31.3.2004Official Journal of the European Union"
+        cleaned,removed=clean_eurlex_pdf_text(text)
+        self.assertEqual(cleaned,body)
+        self.assertEqual(len(removed),2)
+
+    def test_same_number_is_retrieval_signal_across_languages(self):
+        from toc_analysis import candidates_for
+        evidence=[Evidence(f"D1U{i}","Law",str(i),"Tekst kombetar","file") for i in range(1,70)]
+        selected,_=candidates_for(Provision("Article 65","Air navigation services"),"",evidence)
+        self.assertEqual(selected[0].reference,"65")
+
     def test_candidate_limit_is_not_complete_corpus(self):
         large=[Evidence(f"D1U{i}","Law","1",f"Provision {i}","file") for i in range(50)]
         selected,complete=candidates_for(self.units[0],"",large)
