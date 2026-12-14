@@ -4,14 +4,14 @@ import re
 import streamlit as st
 import importlib
 import toc_analysis
-if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 4:
+if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 5:
     toc_analysis = importlib.reload(toc_analysis)
-from toc_analysis import national_evidence, analyse_unit, export_analysis
+from toc_analysis import national_evidence, analyse_unit_structured, export_analysis
 from toc_retrieval import LegalIndex
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 7
+UI_REVISION = 8
 
 def render_analysis_inputs():
     """Show national uploads before any EU import or translation can stop the page."""
@@ -225,7 +225,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             context="\n\n".join(related)
             if len(context)>12000:
                 context=""  # avoid silently truncating a provision
-            findings[u.reference]=analyse_unit(u,(translations or {}).get(u.reference,""),
+            findings[u.reference]=analyse_unit_structured(u,(translations or {}).get(u.reference,""),
                 evidence,account=account,token=token,scope=scope,
                 corpus_confirmed=confirmed,language=output_language,eu_context=context,
                 retrieval_index=index)
