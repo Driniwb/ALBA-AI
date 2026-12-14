@@ -105,6 +105,47 @@ class PrivacyGuardTests(unittest.TestCase):
         for text in inputs:
             self.assertFalse(scan_text(text).blocked)
 
+    def test_public_legal_empty_forms_and_role_contacts_are_allowed(self):
+        text = (
+            "Article 1\nThe authority shall protect personal data and medical records.\n"
+            "Annex I\nName: ....................\n"
+            "Passport number: __________\n"
+            "Date of birth: [date]\n"
+            "Home address: XXX\n"
+            "The public contact point is info@qbz.gov.al.\n"
+            "The secretariat can be contacted at contact@ec.europa.eu.\n"
+            "OJ L 94/380, 28.3.2014.\n"
+        )
+        self.assertFalse(scan_text(text, public_legal=True).blocked)
+        self.assertTrue(scan_text(text).blocked)
+        uploaded = screen_upload("public.docx", make_docx(*text.splitlines()), public_legal=True)
+        self.assertFalse(uploaded.blocked, uploaded.reason)
+        self.assertIn("Passport number: __________", uploaded.text)
+
+    def test_public_legal_mode_still_rejects_filled_identifiers_and_credentials(self):
+        examples = [
+            ("Name: Person Shembull", "personal_identifier"),
+            ("Passport number: AB765432", "personal_identifier"),
+            ("Telefon: +355 69 123 4567", "personal_identifier"),
+            ("Email: private.user@example.org", "personal_contact"),
+            ("Email: first.last@gov.al", "personal_contact"),
+            ("IBAN AL47 2121 1009 0000 0002 3569 8741", "financial_identifier"),
+            ("Password: sensitivepassword123", "credentials"),
+            ("Strictly confidential", "confidential_classification"),
+        ]
+        for text, reason in examples:
+            with self.subTest(reason=reason):
+                result=scan_text(text, public_legal=True)
+                self.assertTrue(result.blocked)
+                self.assertEqual(result.reason, reason)
+                self.assertNotIn(text, result.notice)
+
+    def test_public_legal_upload_reports_safe_specific_category(self):
+        blocked=screen_upload("legal.docx", make_docx("Name: Person Shembull"), public_legal=True)
+        self.assertTrue(blocked.blocked)
+        self.assertEqual(blocked.reason, "personal_identifier")
+        self.assertEqual(blocked.text, "")
+
     def test_plain_text_upload_allowed_and_combined(self):
         result = screen_upload("brief.txt", b"Activity on public transport in Tirana.")
         self.assertFalse(result.blocked)
