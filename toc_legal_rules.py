@@ -76,7 +76,7 @@ def parse_requirements(payload,source):
         result.append(Requirement(f"R{i}",anchor,kind,desc))
     return tuple(result)
 
-def parse_assessments(payload,requirements,candidates,*,allow_gap):
+def parse_assessments(payload,requirements,candidates,*,allow_gap,language="sq"):
     if not isinstance(payload,dict) or set(payload)!={"assessments","complete","issue"}:
         _fail("Invalid legal assessment schema")
     rows=payload["assessments"]
@@ -131,10 +131,12 @@ def parse_assessments(payload,requirements,candidates,*,allow_gap):
             _fail("N/A basis must be empty for other outcomes")
         if timing=="uncertain" and outcome!="unresolved":
             outcome="unresolved"
+            reason=("Afati ose momenti i zbatimit kërkon verifikim." if language=="sq" else "The timing of application requires verification.")
         # A shortlist or unconfirmed corpus cannot prove the absence of
         # alternative coverage. Do not turn missing documents into gaps.
         if outcome in {"partial","absent"} and not allow_gap:
             outcome="unresolved"
+            reason=("Kërkohet verifikim i kuadrit kombëtar për të përcaktuar nëse kërkesa mbulohet plotësisht." if language=="sq" else "The national legal framework requires verification before determining whether the requirement is fully covered.")
         result[rid]=Assessment(reqs[rid],outcome,tuple(citations),timing,basis,reason)
     return tuple(result[r.id] for r in requirements),payload["complete"],issue
 
@@ -152,7 +154,7 @@ def derive_decision(assessments,*,complete,issue="",language="sq"):
     ids=tuple(dict.fromkeys(eid for a in assessments for eid,_ in a.evidence))
     outcomes={a.outcome for a in assessments}
     if not assessments or not complete or "unresolved" in outcomes:
-        comment=issue or ("Kërkon verifikim juridik." if language=="sq" else "Legal verification required.")
+        comment=issue or _summary(a.reason for a in assessments if a.outcome=="unresolved") or ("Kërkon verifikim juridik." if language=="sq" else "Legal verification required.")
         return Decision(ids,"",comment,assessments)
     applicable=[a for a in assessments if a.outcome!="not_applicable"]
     if not applicable:
