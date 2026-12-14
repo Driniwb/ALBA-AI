@@ -180,7 +180,7 @@ class Upload:
     name = "udhezim.pdf"
     def getvalue(self): return b"synthetic"
 with patch.object(toc_analysis_ui, "_local_reference",
-                  return_value=("UDHËZIM Nr.6, datë 03.06.2010","")):
+                  side_effect=AssertionError("National parsing must wait for the Create ToC click")):
     toc_analysis_ui.render_analysis(
         SimpleNamespace(source_id="test-eu"), b"", {}, "en",
         scope="Legjislacioni në fuqi",files=[Upload()])
@@ -189,7 +189,7 @@ with patch.object(toc_analysis_ui, "_local_reference",
         self.assertEqual(len(app.exception),0)
         self.assertEqual(app.button(key="toc_start_analysis").label,"Create ToC")
         self.assertFalse(app.button(key="toc_start_analysis").disabled)
-        self.assertEqual(app.text_input[0].value,"UDHËZIM Nr.6, datë 03.06.2010")
+        self.assertEqual(len(app.text_input),0)
 
     def test_candidate_limit_is_not_complete_corpus(self):
         large=[Evidence(f"D1U{i}","Law","1",f"Provision {i}","file") for i in range(50)]
