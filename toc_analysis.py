@@ -37,17 +37,48 @@ def national_evidence(filename, data, act, index):
     # The first pilot cannot faithfully reproduce national figures/tables.
     # Do not accept a national source with known non-text content silently.
     from toc_media import extract_source_media
-    if extract_source_media(filename, data, source.text).pictures or any("tables" in w.lower() or "list numbers" in w.lower() for w in source.warnings):
+    if filename.lower().endswith(".pdf"):
+        from pypdf import PdfReader
+        from pypdf.generic import ContentStream
+        reader = PdfReader(BytesIO(data), strict=False)
+        normative_started = False
+        for page in reader.pages:
+            page_text = page.extract_text() or ""
+            if re.search(r"(?im)^[ \t]*Neni\s+\d+[a-z]?\s*$", page_text):
+                normative_started = True
+            # PDF resources may list a cover logo on every page even when
+            # it is not painted. Only actual drawing operations count.
+            # Cover-only graphics are outside the normative articles.
+            contents = page.get_contents()
+            if normative_started and contents is not None:
+                if any(op in (b"Do", b"INLINE IMAGE")
+                       for _, op in ContentStream(contents, reader).operations):
+                    raise ValueError("Akti kombëtar përmban figura në dispozita që kërkojnë kontroll manual.")
+    elif extract_source_media(filename, data, source.text).pictures:
+        raise ValueError("Akti kombëtar përmban figura që kërkojnë kontroll manual.")
+    if any("tables" in w.lower() or "list numbers" in w.lower() for w in source.warnings):
         raise ValueError("Akti kombëtar përmban elemente që kërkojnë kontroll manual.")
     result = []
-    for unit in split_toc_units(source.text):
+    # Additional Albanian glossary/abbreviation sections are separate
+    # evidence, not text appended to the last numbered annex.
+    supplementary = list(re.finditer(r"(?im)^[ \t]*(?:SHKURTIME|PËRKUFIZIME)[ \t]*$",source.text))
+    main = source.text[:supplementary[0].start()].rstrip("\n") if supplementary else source.text
+    from toc_builder import Provision, clean_eurlex_pdf_text, reflow_pdf_article_text
+    units = split_toc_units(main)
+    for n, heading in enumerate(supplementary):
+        end = supplementary[n+1].start() if n+1<len(supplementary) else len(source.text)
+        units.append(Provision(heading.group().strip(),source.text[heading.start():end].rstrip("\n")))
+    for unit in units:
         if unit.reference == "Introductory text / recitals":
             continue
         if unit.reference.startswith("Unstructured"):
             raise ValueError("Nenet kombëtare nuk u identifikuan.")
+        original = unit.text
+        if filename.lower().endswith(".pdf") and re.match(r"^(?:Neni\s+)?\d",unit.reference):
+            original = reflow_pdf_article_text(original)
         result.append(Evidence(
             f"D{index}U{len(result)+1}", act.strip(), unit.reference,
-            unit.text, filename+" | SHA256 "+hashlib.sha256(data).hexdigest(),
+            original, filename+" | SHA256 "+hashlib.sha256(data).hexdigest(),
         ))
     if not result or len({u.reference for u in result}) != len(result):
         raise ValueError("Struktura e aktit kombëtar është e paplotë ose ka referenca të përsëritura.")
@@ -59,7 +90,16 @@ def _tokens(text):
 def candidates_for(unit, translated_text, evidence):
     query = _tokens(unit.text + "\n" + (translated_text or ""))
     frequency = Counter(t for e in evidence for t in _tokens(e.text))
-    ranked = sorted(evidence, key=lambda e: sum(1/frequency[t] for t in query & _tokens(e.text)), reverse=True)
+    def ref_key(ref):
+        ref = re.sub(r"(?i)^(?:Article|Neni)\s+","",ref.strip())
+        return re.sub(r"(?i)^(?:ANNEX|ANEKSI|ANEKS|SHTOJCA)\s+","Annex ",ref)
+    target=ref_key(unit.reference)
+    def rank(e):
+        ref=ref_key(e.reference)
+        # Matching numbering is a retrieval signal, never proof of alignment.
+        bonus=1000 if ref==target else 100 if ref.split(".")[0]==target.split(".")[0] else 0
+        return bonus+sum(1/frequency[t] for t in query & _tokens(e.text))
+    ranked = sorted(evidence, key=rank, reverse=True)
     result, size = [], 0
     for e in ranked:
         cost = len(e.text)+len(e.act)+len(e.reference)+180
