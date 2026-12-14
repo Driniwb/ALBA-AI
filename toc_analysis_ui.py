@@ -4,15 +4,16 @@ import re
 import streamlit as st
 import importlib
 import toc_analysis
-if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 8:
+if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 10:
     toc_analysis = importlib.reload(toc_analysis)
-from toc_analysis import national_evidence, analyse_unit_structured, export_analysis
+from toc_analysis import national_evidence, analyse_unit_structured, export_analysis, act_identity
+from toc_bilingual import evidence_languages, translate_selected, translate_labels
 from toc_retrieval import LegalIndex
 from toc_context import LegalTree
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 11
+UI_REVISION = 12
 
 def render_analysis_inputs():
     """Show national uploads before any EU import or translation can stop the page."""
@@ -113,11 +114,12 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         st.session_state["toc_legal_running"]=False
         st.session_state["toc_legal_error"]=False
         st.session_state["toc_legal_authorized"]=False
-        for field in ("toc_legal_evidence","toc_legal_descriptors","toc_legal_metadata","toc_retrieval_index"):
+        for field in ("toc_legal_evidence","toc_legal_descriptors","toc_legal_metadata","toc_retrieval_index",
+                      "toc_national_display","toc_national_labels","toc_national_languages","toc_pending_finding"):
             st.session_state.pop(field,None)
     if not st.session_state.get("toc_legal_authorized"):
-        st.caption("By selecting Create ToC, you authorise analysis of these public legal texts by Cloudflare Workers AI."
-                   if en else "Me klikimin e Krijo ToC autorizon analizën e këtyre akteve publike te Cloudflare Workers AI.")
+        st.caption("By selecting Create ToC, you authorise analysis and, where needed, translation of these public legal texts by Cloudflare Workers AI."
+                   if en else "Me klikimin e Krijo ToC autorizon analizën dhe, kur nevojitet, përkthimin e këtyre akteve publike te Cloudflare Workers AI.")
         if not st.button(create_label,key="toc_start_analysis",type="primary",use_container_width=True):
             return
         st.session_state["toc_legal_authorized"]=True
@@ -204,7 +206,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                    if en else "Për dispozitat e gjata përdoret edhe kërkimi juridik lokal.")
     if pending and not st.session_state["toc_legal_running"]:
         if st.session_state["toc_legal_error"]:
-            st.error("Analiza u ndërpre (shërbimi AI ose kontrolli i evidencës). Rezultatet ekzistuese ruhen.")
+            st.error("Analysis or translation was interrupted. Completed results are retained; you can resume." if en else "Analiza ose përkthimi u ndërpre. Rezultatet ekzistuese ruhen; mund të vazhdosh.")
         if st.button(create_label if not findings else ("Resume analysis" if en else "Vazhdo analizën"),
                      key="toc_start_analysis",type="primary"):
             st.session_state["toc_legal_running"]=True
@@ -214,6 +216,13 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         try:
             account=st.secrets.get("CLOUDFLARE_ACCOUNT_ID","")
             token=st.secrets.get("CLOUDFLARE_API_TOKEN","")
+            if "toc_national_languages" not in st.session_state:
+                st.session_state["toc_national_languages"]=evidence_languages(evidence)
+            languages=st.session_state["toc_national_languages"]
+            label_cache=st.session_state.setdefault("toc_national_labels",{})
+            display_cache=st.session_state.setdefault("toc_national_display",{})
+            labels={(e.act,e.source):act_identity(e.act)[0] for e in evidence}
+            translate_labels(labels,label_cache,languages,target=output_language,account=account,token=token)
             if "toc_retrieval_index" not in st.session_state:
                 with st.spinner("Indexing legal provisions…" if en else "Po indeksohen dispozitat juridike…"):
                     index=LegalIndex(evidence).build_semantic(
@@ -222,10 +231,21 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             index=st.session_state["toc_retrieval_index"]
             u=pending[0]
             context,context_complete=LegalTree(prepared.units).context(u)
-            findings[u.reference]=analyse_unit_structured(u,(translations or {}).get(u.reference,""),
-                evidence,account=account,token=token,scope=scope,
-                corpus_confirmed=confirmed,language=output_language,eu_context=context,
-                retrieval_index=index,eu_act=prepared.title,context_complete=context_complete)
+            # Save the assessed row before translation so a retry does not
+            # repeat the legal analysis. Publish only fully translated rows.
+            pending_finding=st.session_state.get("toc_pending_finding")
+            if not pending_finding or pending_finding[0]!=u.reference:
+                finding=analyse_unit_structured(u,(translations or {}).get(u.reference,""),
+                    evidence,account=account,token=token,scope=scope,
+                    corpus_confirmed=confirmed,language=output_language,eu_context=context,
+                    retrieval_index=index,eu_act=prepared.title,context_complete=context_complete)
+                st.session_state["toc_pending_finding"]=(u.reference,finding)
+            else:
+                finding=pending_finding[1]
+            translate_selected(evidence,finding.ids,display_cache,languages,
+                target=output_language,account=account,token=token)
+            findings[u.reference]=finding
+            st.session_state.pop("toc_pending_finding",None)
         except Exception:
             # Do not expose document text, credentials or remote errors.
             st.session_state["toc_legal_running"]=False
@@ -239,7 +259,10 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         if pending:
             st.warning("Draft i pjesshëm: njësitë e paanalizuara mbeten pa klasifikim.")
         try:
-            word=export_analysis(blank_word,prepared.units,findings,evidence,scope=scope,language=output_language)
+            word=export_analysis(blank_word,prepared.units,findings,evidence,scope=scope,language=output_language,
+                display_texts=st.session_state.get("toc_national_display",{}),
+                display_labels=st.session_state.get("toc_national_labels",{}),
+                source_languages=st.session_state.get("toc_national_languages",{}))
         except (ValueError,AssertionError):
             st.error("Eksporti u bllokua nga kontrolli i integritetit.")
             return
