@@ -4,7 +4,7 @@ Ranking is a search aid, never a legal conclusion. The index contains only
 uploaded source units and is not persisted. No external legal database lookup.
 """
 from __future__ import annotations
-from collections import Counter, defaultdict
+from collections import Counter
 import math
 import re
 import unicodedata
@@ -145,9 +145,6 @@ class LegalIndex:
         self.vectors={}
         self.queries={}
         self.mode="local"
-        self.by_ref=defaultdict(list)
-        for e in self.evidence:
-            self.by_ref[(e.source,e.act,reference_key(e.reference))].append(e)
 
     def build_semantic(self,units,*,account,token,post=None):
         """Embed bounded batches once. Any service failure gives explicit local fallback.
@@ -229,7 +226,7 @@ class LegalIndex:
         # They are candidates, not proof that the referenced rule covers the EU unit.
         linked=0
         for e in list(result[:8]):
-            for ref in re.findall(r"(?i)\b(?:neni|nenit|article)\s+(\d+[a-z]?)\b",e.text):
+            for ref in re.findall(r"(?i)\b(?:sipas|parashikuar në|përcaktuar në|në përputhje me|under|pursuant to|referred to in|in accordance with)\s+(?:neni|nenit|article)\s+(\d+[a-z]?)\b",e.text):
                 for hit in self.evidence:
                     if (hit.source,hit.act)==(e.source,e.act) and (
                         reference_key(hit.reference)==ref.casefold()
