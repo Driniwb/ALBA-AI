@@ -211,17 +211,20 @@ if prepared.language == output_language:
     except (ValueError, AssertionError) as exc:
         st.error(friendly_error(exc, context="toc"))
         st.stop()
-    st.download_button(
-        "Shkarko ToC në Word (.docx)",
-        data=document,
-        file_name=(
-            "ALBA_Table_of_Concordance_EN.docx" if output_language == "en"
-            else "ALBA_ToC_Tabela_e_Perputhshmerise.docx"
-        ),
-        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        type="primary",
-        use_container_width=True,
-    )
+    if analysis_scope is None:
+        st.download_button(
+            "Shkarko ToC në Word (.docx)",
+            data=document,
+            file_name=(
+                "ALBA_Table_of_Concordance_EN.docx" if output_language == "en"
+                else "ALBA_ToC_Tabela_e_Perputhshmerise.docx"
+            ),
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            type="primary",
+            use_container_width=True,
+        )
+    else:
+        st.info("Full ToC: plotëso të dhënat e akteve kombëtare dhe nis analizën. Dokumenti i plotë eksportohet nga seksioni i analizës.")
     render_optional_analysis(prepared, document, {}, output_language)
     st.stop()
 
@@ -321,16 +324,19 @@ if flagged:
             for issue in issues:
                 st.write(f"{key}: {issue}")
 
-st.download_button(
-    "Shkarko ToC në Word (.docx)",
-    data=result,
-    file_name=(
-        "ALBA_Table_of_Concordance_EN.docx" if output_language == "en"
-        else "ALBA_ToC_Tabela_e_Perputhshmerise.docx"
-    ),
-    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    type="primary",
-    use_container_width=True,
-)
+if analysis_scope is None:
+    st.download_button(
+        "Shkarko ToC në Word (.docx)",
+        data=result,
+        file_name=(
+            "ALBA_Table_of_Concordance_EN.docx" if output_language == "en"
+            else "ALBA_ToC_Tabela_e_Perputhshmerise.docx"
+        ),
+        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        type="primary",
+        use_container_width=True,
+    )
+else:
+    st.info("Full ToC: plotëso të dhënat e akteve kombëtare dhe nis analizën. Dokumenti i plotë eksportohet nga seksioni i analizës.")
 
 render_optional_analysis(prepared, result, translations, output_language)
