@@ -25,3 +25,9 @@ Basis: Albanian Legislative Drafting Manual, third edition (2023), Part F, secti
 - Retain the distinction between pending and reviewed-unresolved rows. No overall percentage derived mechanically from row counts; overall legal conclusion follows complete analysis of material requirements.
 - Current scope is the documents uploaded by the user only. No external legal database lookup or automatic replacement. Versions and completeness require user/legal review.
 - Further development: reliable unnumbered paragraphs/sentences and Albanian letter numbering, nested enacting parts and annex tables, whole-corpus semantic retrieval, source-bound national translations, human review and overall assessment. Do not claim these features are fully implemented until tested.
+
+## Phase 2 — structured legal decision engine
+- The Full ToC production path extracts individual requirements with exact EU source anchors, then evaluates each against national candidate IDs with exact supporting quotations, and performs a separate critical review.
+- The application derives F/P/N/N/A from the validated requirement outcomes. Unresolved requirements, omitted elements identified on review, or material reviewer disagreement block a conclusive row status. A gap cannot be inferred from a shortlist or unconfirmed corpus.
+- Requirement-level evidence and reasons are retained in the analysis session; the Word document remains the seven-column format. Invalid structured output does not fall back to the legacy classifier.
+- Limits: at most 24 requirements per unit in this stage. Complex units may require further segmentation. Exact quotation checks do not establish legal correctness or prove extraction completeness. The two assessments are automated, not independent human legal verification. Live-model performance must be benchmarked with approved ToCs.
