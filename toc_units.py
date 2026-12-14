@@ -119,7 +119,8 @@ def split_toc_units(text: str) -> list[Provision]:
                     ref = f"{prefix}.{letter}"
                 else:
                     continue
-            elif len(dash_lines)>=2 and DASH_ITEM.match(line):
+            elif (len(dash_lines)>=2 and DASH_ITEM.match(line)
+                  and active_letter is None and active_roman is None):
                 # Accept standalone dash-led items in a list, not a dash
                 # appearing mid-sentence. The ordinal is editorial only.
                 parent=prefix + ("."+active_letter if active_letter else "")
