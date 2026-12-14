@@ -13,6 +13,9 @@ from toc_builder import Provision, split_provisions
 PARAGRAPH = re.compile(
     r"^\s*(?:(\d{1,3})\.(?!\d)|\((\d{1,3})\))(?=\s|$)"
 )
+# A dash list has no official point number. Bracketed ordinals identify
+# its source order for the ToC, without pretending they appear in the act.
+DASH_ITEM = re.compile(r"^[ \t]*[-—–•][ \t]+\S")
 LETTER = re.compile(r"^\s*\(([a-z])\)(?=\s|$)", re.IGNORECASE)
 ROMAN = re.compile(
     r"^\s*\((x|ix|iv|v?i{1,3}|v)\)(?=\s|$)", re.IGNORECASE
@@ -53,6 +56,8 @@ def split_toc_units(text: str) -> list[Provision]:
         active_paragraph: str | None = None
         active_letter: str | None = None
         active_roman: str | None = None
+        bullet_count: dict[str, int] = {}
+        dash_lines = [i for i,line in enumerate(lines) if DASH_ITEM.match(line)]
         for i, line in enumerate(lines[1:], 1):
             if _OJ_CITATION_FOOTNOTE.match(line):
                 # Bibliographic citations are not legal paragraph labels.
@@ -114,6 +119,14 @@ def split_toc_units(text: str) -> list[Provision]:
                     ref = f"{prefix}.{letter}"
                 else:
                     continue
+            elif len(dash_lines)>=2 and DASH_ITEM.match(line):
+                # Accept standalone dash-led items in a list, not a dash
+                # appearing mid-sentence. The ordinal is editorial only.
+                parent=prefix + ("."+active_letter if active_letter else "")
+                if active_roman:
+                    parent+="."+active_roman
+                bullet_count[parent]=bullet_count.get(parent,0)+1
+                ref=f"{parent}.[{bullet_count[parent]}]"
             else:
                 continue
             markers.append((i, ref))
