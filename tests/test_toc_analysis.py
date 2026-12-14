@@ -141,6 +141,42 @@ class TocAnalysisTests(unittest.TestCase):
         selected,_=candidates_for(Provision("Article 65","Air navigation services"),"",evidence)
         self.assertEqual(selected[0].reference,"65")
 
+    def test_national_reference_from_cover_not_cited_law(self):
+        from toc_analysis_ui import national_reference_from_text
+        cover=("REPUBLIKA E SHQIPËRISË\nMINISTRI\n\nUDHËZIM\n\n"
+               "Nr.6, datë 03.06.2010\n\nMbi\n"
+               "Dispozitat e Shërbimit të Navigimit Ajror në\n"
+               "Qiellin e Vetëm Evropian\n\n"
+               "Në zbatim të nenit 102 të Kushtetutës\n"
+               "LIGJ Nr. 9658, datë 18.12.2006\nNeni 1")
+        label=national_reference_from_text(cover)
+        self.assertIn("Nr.6, datë 03.06.2010",label)
+        self.assertIn("Navigimit Ajror",label)
+        self.assertNotIn("9658",label)
+        self.assertEqual(national_reference_from_text(
+            "Hyrje\nNë zbatim të ligjit\nLIGJ Nr. 9658, datë 18.12.2006\nNeni 1"),"")
+
+    def test_full_toc_button_visible_without_manual_reference_or_consent_checkbox(self):
+        from streamlit.testing.v1 import AppTest
+        script = """
+from types import SimpleNamespace
+from unittest.mock import patch
+import toc_analysis_ui
+class Upload:
+    name = "udhezim.pdf"
+    def getvalue(self): return b"synthetic"
+with patch.object(toc_analysis_ui, "_local_reference",
+                  return_value=("UDHËZIM Nr.6, datë 03.06.2010","")):
+    toc_analysis_ui.render_analysis(
+        SimpleNamespace(source_id="test-eu"), b"", {}, "en",
+        scope="Legjislacioni në fuqi",files=[Upload()])
+"""
+        app=AppTest.from_string(script).run()
+        self.assertEqual(len(app.exception),0)
+        self.assertEqual(app.button(key="toc_start_analysis").label,"Krijo ToC")
+        self.assertFalse(app.button(key="toc_start_analysis").disabled)
+        self.assertEqual(app.text_input[0].value,"UDHËZIM Nr.6, datë 03.06.2010")
+
     def test_candidate_limit_is_not_complete_corpus(self):
         large=[Evidence(f"D1U{i}","Law","1",f"Provision {i}","file") for i in range(50)]
         selected,complete=candidates_for(self.units[0],"",large)
