@@ -223,7 +223,7 @@ _OJ_LEGACY_JOINED = re.compile(
 )
 _PDF_LEGAL_MARKER = re.compile(
     r"^\s*(?:\d{1,3}\.(?!\d)|\(\s*(?:\d{1,3}|[a-z]|[ivxlcdm]{2,8})\s*\)"
-    r"|[—–•])(?=\s|$)", re.I
+    r"|[-—–•])(?=\s|$)", re.I
 )
 _PDF_STRUCTURE_HEADING = re.compile(
     r"^(?:CHAPTER|SECTION|TITLE|KAPITULLI|SEKSIONI|TITULLI)"
@@ -271,6 +271,17 @@ def clean_eurlex_pdf_text(text: str) -> tuple[str, tuple[str, ...]]:
     return "\n".join(kept), tuple(removed)
 
 
+# Explicit ordinary words observed in historical EUR-Lex line wraps.
+# No blanket deletion of lexical hyphens or identifier punctuation.
+_PDF_DEHYPHENATE_WORDS = frozenset("""
+community increasing parliament establishment recognised proportionate
+international surveillance conditions consideration information financial
+establishing concerning supervisory without holding compliance revocation
+postpone meteorological administration guaranteed eurocontrol encourage
+navigation collective paragraphs commission requirements certification
+""".split())
+
+
 def reflow_pdf_article_text(text: str) -> str:
     """Join visual PDF line wraps without rewriting any legal words.
 
@@ -313,8 +324,14 @@ def reflow_pdf_article_text(text: str) -> str:
         if preserve:
             out.append(line)
         elif re.search(r"\w-$", previous) and line[0].islower():
-            # Preserve the original hyphen (e.g. third-country).
-            out[-1] += line
+            # Remove only evidenced typesetting splits of ordinary legal
+            # words, not genuine compounds (third-country, non-compliance).
+            left=re.search(r"([A-Za-z]+)-$",previous)
+            right=re.match(r"([a-z]+)",line)
+            if left and right and (left.group(1)+right.group(1)).casefold() in _PDF_DEHYPHENATE_WORDS:
+                out[-1] = previous[:-1] + line
+            else:
+                out[-1] += line
         else:
             out[-1] += " " + line
     return "\n".join(out).strip()
