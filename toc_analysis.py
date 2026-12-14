@@ -12,10 +12,10 @@ from docx.shared import Cm, Pt
 from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT
 from privacy_guard import screen_upload, scan_text_fields
 from toc_builder import extract_document
-from toc_units import split_toc_units
+from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 6
+ANALYSIS_REVISION = 7
 
 @dataclass(frozen=True)
 class Evidence:
@@ -61,15 +61,23 @@ def national_evidence(filename, data, act, index):
                     raise ValueError("Akti kombëtar përmban figura në dispozita që kërkojnë kontroll manual.")
     elif extract_source_media(filename, data, source.text).pictures:
         raise ValueError("Akti kombëtar përmban figura që kërkojnë kontroll manual.")
-    if any("tables" in w.lower() or "list numbers" in w.lower() for w in source.warnings):
-        raise ValueError("Akti kombëtar përmban elemente që kërkojnë kontroll manual.")
+    if any("list numbers" in w.lower() for w in source.warnings):
+        raise ValueError("Akti kombëtar përmban numërtim automatik që kërkon kontroll manual.")
     result = []
-    # Additional Albanian glossary/abbreviation sections are separate
-    # evidence, not text appended to the last numbered annex.
-    supplementary = list(re.finditer(r"(?im)^[ \t]*(?:SHKURTIME|PËRKUFIZIME)[ \t]*$",source.text))
+    # Supplemental lists are separate only after the final annex heading,
+    # never a definition heading inside an article.
+    annex_heads=list(re.finditer(r"(?im)^[ \t]*(?:ANEKSI|ANEKS|SHTOJCA)[ \t]+(?:[IVXLCDM]+|\d+)[ \t]*$",source.text))
+    supplementary=[]
+    if annex_heads:
+        for h in re.finditer(r"(?im)^[ \t]*(?:SHKURTIME|PËRKUFIZIME)[ \t]*$",source.text):
+            before=source.text[:h.start()].rstrip().split("\n")[-1]
+            if h.start()>annex_heads[-1].end() and not re.match(r"(?i)^\s*(?:Neni|Aneksi|Shtojca)\s+",before):
+                supplementary.append(h)
     main = source.text[:supplementary[0].start()].rstrip("\n") if supplementary else source.text
     from toc_builder import Provision, clean_eurlex_pdf_text, reflow_pdf_article_text
-    units = split_toc_units(main)
+    units = split_document_units(main, filename=filename, data=data if not supplementary else None,national=True)
+    if any("tables" in w.lower() for w in source.warnings) and not supported_national_tables(filename,data,source.text,units):
+        raise ValueError("Akti kombëtar përmban tabela komplekse që kërkojnë kontroll manual.")
     for n, heading in enumerate(supplementary):
         end = supplementary[n+1].start() if n+1<len(supplementary) else len(source.text)
         units.append(Provision(heading.group().strip(),source.text[heading.start():end].rstrip("\n")))
