@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_units import split_toc_units
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 2
+ANALYSIS_REVISION = 3
 
 @dataclass(frozen=True)
 class Evidence:
@@ -131,7 +131,18 @@ date or number. Assess this EU unit individually: purpose, legal effect, scope,
 definitions, rights, obligations, institutions, procedures, technical rules,
 deadlines, exceptions, oversight, sanctions, transitional/final provisions.
 Equivalent legal effect is sufficient; wording differences are not automatically gaps.
-Consider horizontal and sectoral acts jointly. Distinguish legal alignment from
+Consider horizontal and sectoral acts jointly. Assess each legal requirement by
+its subject, addressee, modality, conditions, scope, deadline, exception and effect.
+For directives, assess equivalent national legal effect; for regulations and directly
+applicable decisions, distinguish pre-accession approximation from the national
+complementary measures needed for direct applicability upon accession, and identify
+conflicting or duplicative national provisions. Include conflictual evidence even if
+it does not contribute positively to coverage. A legal basis for a future implementing
+act is not proof that a substantive technical requirement or annex is implemented.
+Do not infer that a cross-referenced act has the required content if it is not supplied.
+When a provision is optional, distinguish an option demonstrably not exercised from
+an option whose exercise is unknown; check any mandatory conditions if exercised.
+Assess each obligation separately, including mixed EU/national institutional duties. Distinguish legal alignment from
 implementation and administrative capacity. Distinguish directives, regulations,
 decisions, delegated and implementing acts. Consider accession and deferred application;
 do not label accession-only duties N/A automatically. Optional choices are not duties.
@@ -284,14 +295,9 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language):
     # Use short labels once per distinct act in each row, and full titles once
     # in the header. Group references/text in the same act order.
     catalogue=list(dict.fromkeys((e.act,e.source) for e in evidence))
-    short_labels={}
-    for act,source in catalogue:
-        full,short=act_identity(act)
-        short_labels[(act,source)]=short
-    counts=Counter(short_labels.values())
-    for i,key in enumerate(short_labels,1):
-        if counts[short_labels[key]]>1:
-            short_labels[key]+=" ["+str(i)+"]"
+    # Stable codes derived solely from document order, never from AI output.
+    act_codes={key:f"1.{i}" for i,key in enumerate(catalogue,1)}
+    evidence_order={e.id:i for i,e in enumerate(evidence)}
     expected=[]
     unresolved=("Kërkon verifikim juridik." if language=="sq" else "Legal verification required.")
     for i,unit in enumerate(units,3):
@@ -304,14 +310,15 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language):
         else:
             if any(x not in by_id for x in f.ids):
                 raise ValueError("Invalid evidence ID at export.")
-            hits=[by_id[x] for x in dict.fromkeys(f.ids)]
+            hits=sorted((by_id[x] for x in dict.fromkeys(f.ids)),
+                        key=lambda e:evidence_order[e.id])
             groups={}
             for e in hits:
                 groups.setdefault((e.act,e.source),[]).append(e)
             empty="—" if f.status in {"N","N/A"} else ""
             # Separate different acts by a blank line in all three columns;
             # multiple provisions in the same act need only one act label.
-            values=["\n\n".join(short_labels[k] for k in groups) or empty,
+            values=["\n\n".join(act_codes[k] for k in groups) or empty,
                     "\n\n".join("; ".join(dict.fromkeys(display_reference(e.reference) for e in items))
                                  for items in groups.values()) or empty,
                     "\n\n".join("\n\n".join(e.text for e in items) for items in groups.values()) or empty,
@@ -327,11 +334,18 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language):
     labels=[]
     for key in catalogue:
         act,source=key
-        full,short=act_identity(act)
-        # Preserve original title and the selected legal version in the register.
-        labels.append(full if short_labels[key]==short else short_labels[key]+" — "+full)
+        full,_=act_identity(act)
+        # Draft/consolidated status remains in the header when explicitly selected.
+        version=""
+        if act.endswith("[Projektakt]"):
+            version=" (draft)" if language=="en" else " (projektakt)"
+        elif act.endswith("[Tekst i integruar i propozuar]"):
+            version=" (proposed consolidated text)" if language=="en" else " (tekst i integruar i propozuar)"
+        labels.append(act_codes[key]+". "+full+version)
     heading=("Legjislacioni kombëtar" if language=="sq" else "National legislation")
-    _write_cell(table.rows[0].cells[2],heading+"\n"+"\n".join(labels)+"\nF / P / N / N/A")
+    legend=("F – Plotësisht e harmonizuar\nP – Pjesërisht e harmonizuar\nN – Pa harmonizuar\nN/A – Jo e aplikueshme për përafrim" if language=="sq" else "F – Fully aligned\nP – Partially aligned\nN – Not aligned\nN/A – Not applicable for approximation")
+    overall=("Shkalla e përgjithshme: për vlerësim juridik" if language=="sq" else "Overall degree of approximation: subject to legal review")
+    _write_cell(table.rows[0].cells[2],heading+"\n"+"\n".join(labels)+"\n\n"+legend+"\n"+overall)
     partial=len(findings)<len(units)
     if len(doc.paragraphs)>1:
         doc.paragraphs[1].text=(
@@ -341,7 +355,7 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language):
             ("Partial draft. " if partial else "Draft for legal review. ")+
             "Uploaded acts only; versions not verified against official databases.")
     # Compact layout with wider legal text columns and numeric references.
-    widths=(1.4,7.8,2.8,1.4,7.8,1.4,4.5)
+    widths=(1.6,8.0,1.25,2.15,8.0,1.45,4.65)
     for col,w in zip(table.columns,widths):
         col.width=Cm(w)
     for row in table.rows[1:]:
@@ -358,12 +372,14 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language):
     doc.add_paragraph("Burimet / Sources")
     doc.add_paragraph(scope if language=="sq" else scope_en.get(scope,scope))
     for act,source in catalogue:
-        doc.add_paragraph(short_labels[(act,source)]+" — "+source)
+        doc.add_paragraph(act_codes[(act,source)]+" — "+source)
     out=BytesIO()
     doc.save(out)
     result=out.getvalue()
     check=Document(BytesIO(result)).tables[0]
     for i,values in enumerate(expected,3):
+        if check.rows[i].cells[0].text!=display_reference(units[i-3].reference):
+            raise AssertionError("EU reference changed unexpectedly.")
         if [check.rows[i].cells[j].text for j in range(2,7)]!=values:
             raise AssertionError("National source text changed during export.")
     return result
