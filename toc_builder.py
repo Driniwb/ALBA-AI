@@ -29,13 +29,13 @@ ARTICLE_HEADING = re.compile(
     flags=re.IGNORECASE,
 )
 ANNEX_HEADING = re.compile(
-    r"^(?:Annex|Aneksi|Aneks)\s+(?:[IVXLCDM]+|\d+|[A-Z])"
+    r"^(?:Annex|Aneksi|Aneks|Shtojca)\s+(?:[IVXLCDM]+|\d+|[A-Z])"
     r"\s*(?:\.|[–—:-]\s*[^\n]{1,110})?\s*$",
     flags=re.IGNORECASE,
 )
 
 _PDF_SPLIT_HEADING = re.compile(
-    r"(?im)^(?P<name>Article|Neni|ANNEX|ANEKSI|ANEKS)[ \t]*\n"
+    r"(?im)^(?P<name>Article|Neni|ANNEX|ANEKSI|ANEKS|SHTOJCA)[ \t]*\n"
     r"[ \t]*(?P<number>\d+[a-z]?|[IVXLCDM]+)[ \t]*(?=\n|$)"
 )
 
@@ -215,6 +215,12 @@ _OJ_COMBINED = re.compile(
     rf"|{_OJ_LANG}{_OJ_DATE}\s+{_OJ_LANG}{_OJ_PUBLISHER}"
     rf"\s+{_OJ_LANG}{_OJ_PAGE}(?:\s+(?:EN|SQ))?)$"
 )
+# Historical Official Journal PDF text layers concatenate page identifiers
+# and journal titles, in either alternating page-header order.
+_OJ_LEGACY_JOINED = re.compile(
+    rf"(?i)^(?:{_OJ_DATE}\s+{_OJ_LANG}{_OJ_PAGE}|"
+    rf"{_OJ_PAGE}\s+{_OJ_LANG}{_OJ_DATE})\s*{_OJ_PUBLISHER}$"
+)
 _PDF_LEGAL_MARKER = re.compile(
     r"^\s*(?:\d{1,3}\.(?!\d)|\(\s*(?:\d{1,3}|[a-z]|[ivxlcdm]{2,8})\s*\)"
     r"|[—–•])(?=\s|$)", re.I
@@ -247,6 +253,7 @@ def clean_eurlex_pdf_text(text: str) -> tuple[str, tuple[str, ...]]:
             joined = " ".join(line.strip() for line in chunk)
             if (
                 _OJ_COMBINED.fullmatch(joined)
+                or _OJ_LEGACY_JOINED.fullmatch(joined)
                 or _OJ_BIBLIOGRAPHY_LINE.fullmatch(joined)
                 or (n == 1 and (
                     PDF_PAGE_MARKER.fullmatch(joined)
