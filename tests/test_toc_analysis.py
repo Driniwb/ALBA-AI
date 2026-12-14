@@ -40,7 +40,7 @@ class TocAnalysisTests(unittest.TestCase):
         self.assertEqual(table.rows[3].cells[4].text,"\n\n".join(e.text for e in self.evidence))
         self.assertEqual(table.rows[3].cells[5].text,"F")
         self.assertEqual(table.rows[4].cells[5].text,"")
-        self.assertIn("verifikim",table.rows[4].cells[6].text)
+        self.assertEqual(table.rows[4].cells[6].text,"")
 
     def test_uploaded_docs_only_end_to_end(self):
         from toc_analysis import national_evidence
@@ -190,6 +190,52 @@ with patch.object(toc_analysis_ui, "_local_reference",
         self.assertEqual(app.button(key="toc_start_analysis").label,"Create ToC")
         self.assertFalse(app.button(key="toc_start_analysis").disabled)
         self.assertEqual(len(app.text_input),0)
+
+    def test_short_act_reference_and_numeric_articles(self):
+        full=("UDHËZIM Nr.6, datë 03.06.2010 Mbi shërbimet"
+              " [Në fuqi (sipas objektit të zgjedhur)]")
+        units=[Provision("Article 4","Article 4\nEU legal text"),self.units[1]]
+        evidence=[Evidence("D1U1",full,"Neni 4","National text A","same.pdf"),
+                  Evidence("D1U2",full,"4.2","National text B","same.pdf")]
+        blank=create_toc_using_template(built_in_blank_toc(),units,"Regulation test")
+        doc=Document(BytesIO(export_analysis(blank,units,
+            {"Article 4":Finding(("D1U1","D1U2"),"F","---")},evidence,
+            scope="Legjislacioni në fuqi",language="sq")))
+        table=doc.tables[0]
+        self.assertEqual(table.rows[3].cells[0].text,"4")
+        self.assertEqual(table.rows[3].cells[2].text,"Udhëzim nr. 6, datë 03.06.2010")
+        self.assertEqual(table.rows[3].cells[3].text,"4; 4.2")
+        self.assertEqual(table.rows[3].cells[4].text,"National text A\n\nNational text B")
+        self.assertEqual(table.rows[3].cells[6].text,"—")
+        self.assertIn("Mbi shërbimet",table.rows[0].cells[2].text)
+        self.assertNotIn("[Në fuqi",table.rows[0].cells[2].text)
+        self.assertEqual(table.rows[4].cells[6].text,"")
+
+    def test_redundant_sibling_provisions_are_pruned_after_review(self):
+        import json
+        evidence=[Evidence(f"D1U{i}","Law",f"7.{i}",f"National provision {i}","file")
+                  for i in range(1,4)]
+        answers=iter([
+            {"ids":["D1U1","D1U2","D1U3"],"status":"F","comment":"—"},
+            {"ids":["D1U1","D1U2","D1U3"],"status":"F","comment":"—"},
+            {"ids":["D1U1"],"status":"F","comment":"—"}])
+        class Response:
+            status_code=200
+            def json(self): return {"result":{"response":json.dumps(next(answers))}}
+        finding=analyse_unit(Provision("7.1","Certification obligation"),"",evidence,
+            account="test",token="test",scope="Legjislacioni në fuqi",
+            corpus_confirmed=True,post=lambda *a,**kw:Response())
+        self.assertEqual(finding.ids,("D1U1",))
+        self.assertEqual(finding.status,"F")
+
+    def test_dash_list_and_pdf_word_split(self):
+        from toc_units import split_toc_units
+        from toc_builder import reflow_pdf_article_text
+        source="Article 6\nRequirements\nThe requirements include:\n— first;\n— second."
+        units=split_toc_units(source)
+        self.assertEqual([u.reference for u in units],["6.[1]","6.[2]"])
+        self.assertEqual("\n".join(u.text for u in units),source)
+        self.assertEqual(reflow_pdf_article_text("Monitor com-\npliance and third-\ncountry operators."),"Monitor compliance and third-country operators.")
 
     def test_candidate_limit_is_not_complete_corpus(self):
         large=[Evidence(f"D1U{i}","Law","1",f"Provision {i}","file") for i in range(50)]
