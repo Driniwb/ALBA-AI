@@ -18,6 +18,7 @@ MAX_CONTEXT = 36000
 MAX_EMBED_CHARS = 8000
 BATCH_SIZE = 16
 BATCH_CHARS = 32000
+MAX_EMBED_BATCHES = 128
 
 # Retrieval-only bilingual concepts; these are not translations or legal
 # equivalence rules. Use full-word prefixes and retain original source text.
@@ -149,7 +150,8 @@ class LegalIndex:
     def build_semantic(self,units,*,account,token,post=None):
         """Embed bounded batches once. Any service failure gives explicit local fallback.
 
-        Oversized units remain searchable lexically; they are never truncated.
+        Long units are embedded as source fragments, retaining their original IDs.
+        If the indexing budget is exceeded, local retrieval remains available.
         Small corpora fit in the legal-analysis prompt and need no embedding calls.
         """
         if not needs_shortlist(self.evidence):
@@ -161,7 +163,10 @@ class LegalIndex:
         post=post or requests.post
         items=[("national",e.id,e.text) for e in self.evidence]
         items += [("eu",u.reference,u.text) for u in units]
-        eligible=[x for x in items if 0<len(x[2])<=MAX_EMBED_CHARS]
+        eligible=[]
+        for kind,key,source in items:
+            for start in range(0,len(source),MAX_EMBED_CHARS):
+                eligible.append((kind,key,source[start:start+MAX_EMBED_CHARS]))
         batches=[]
         batch=[]
         size=0
@@ -172,6 +177,9 @@ class LegalIndex:
             batch.append(item);size+=len(item[2])
         if batch:
             batches.append(batch)
+        if len(batches)>MAX_EMBED_BATCHES:
+            self.mode="fallback"
+            return self
         nv,qv={},{}
         try:
             dimension=None
@@ -180,13 +188,13 @@ class LegalIndex:
                 for (kind,key,_),vector in zip(batch,vectors):
                     if dimension is None: dimension=len(vector)
                     if len(vector)!=dimension: raise ValueError("Embedding dimension changed")
-                    (nv if kind=="national" else qv)[key]=vector
+                    (nv if kind=="national" else qv).setdefault(key,[]).append(vector)
         except Exception:
             # Never expose remote payload, uploaded text, or authentication details.
             self.vectors={};self.queries={};self.mode="fallback"
             return self
         self.vectors,self.queries=nv,qv
-        self.mode=("semantic" if len(eligible)==len(items) else "mixed") if nv and qv else "fallback"
+        self.mode="semantic" if nv and qv else "fallback"
         return self
 
     def select(self,unit,translated_text=""):
@@ -199,8 +207,8 @@ class LegalIndex:
             lexical[e.id]=sum(math.log(1+(len(self.evidence)+1)/(1+self.frequency[t]))
                              for t in query & self.terms[e.id])
             v=self.vectors.get(e.id)
-            if qv is not None and v is not None and len(qv)==len(v):
-                semantic[e.id]=sum(a*b for a,b in zip(qv,v))
+            if qv and v:
+                semantic[e.id]=max(sum(a*b for a,b in zip(qpart,vpart)) for qpart in qv for vpart in v if len(qpart)==len(vpart))
         top=max(lexical.values(),default=0) or 1
         def score(e):
             # Numbering is a weak signal; a same-number candidate is separately
