@@ -156,6 +156,20 @@ class TocAnalysisTests(unittest.TestCase):
         self.assertEqual(national_reference_from_text(
             "Hyrje\nNë zbatim të ligjit\nLIGJ Nr. 9658, datë 18.12.2006\nNeni 1"),"")
 
+    def test_spaced_act_heading_as_extracted_from_albanian_pdf(self):
+        from toc_analysis_ui import national_reference_from_text
+        source = (
+            "REPUBLIKA E SHQIPËRISË\nMINISTRI\n"
+            "U D H Ë Z I M\nNr.6, datë 03.06.2010\nMbi\n"
+            "Dispozitat e Shërbimit të Navigimit Ajror në\n"
+            "Qiellin e Vetëm Evropian\n"
+            "(Rregullore për dispozitat e shërbimit)\n"
+            "Në zbatim të nenit 102 të Kushtetutës"
+        )
+        label = national_reference_from_text(source)
+        self.assertTrue(label.startswith("UDHËZIM Nr.6, datë 03.06.2010"))
+        self.assertIn("Navigimit Ajror", label)
+
     def test_full_toc_button_visible_without_manual_reference_or_consent_checkbox(self):
         from streamlit.testing.v1 import AppTest
         script = """
@@ -173,7 +187,7 @@ with patch.object(toc_analysis_ui, "_local_reference",
 """
         app=AppTest.from_string(script).run()
         self.assertEqual(len(app.exception),0)
-        self.assertEqual(app.button(key="toc_start_analysis").label,"Krijo ToC")
+        self.assertEqual(app.button(key="toc_start_analysis").label,"Create ToC")
         self.assertFalse(app.button(key="toc_start_analysis").disabled)
         self.assertEqual(app.text_input[0].value,"UDHËZIM Nr.6, datë 03.06.2010")
 
