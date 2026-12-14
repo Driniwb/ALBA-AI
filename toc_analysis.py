@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 8
+ANALYSIS_REVISION = 9
 
 @dataclass(frozen=True)
 class Evidence:
@@ -31,6 +31,24 @@ class Finding:
     status: str
     comment: str
     requirements: tuple = ()
+
+def repair_albanian_pdf_spacing(text):
+    """Repair only verified Albanian extraction artefacts, not legislative typos.
+
+    These are narrowly bounded patterns observed in the source PDF.
+    Never apply to Word documents or indiscriminately remove spaces.
+    """
+    rules=(
+        (r"\b(do\s+të\s+)je[ \t]+në\b",r"\1jenë"),
+        (r"\bs[ \t]+iç\b","siç"),
+        (r"\bstruktur[ \t]+ës\b","strukturës"),
+        (r"\bnj[ \t]+ë\b","një"),
+        (r"\bt[ \t]+ë\b","të"),
+        (r"\bs[ \t]+ë\b","së"),
+    )
+    for pattern,replacement in rules:
+        text=re.sub(pattern,replacement,text)
+    return text
 
 def national_evidence(filename, data, act, index):
     if not act.strip() or len(act) > 450:
@@ -88,7 +106,7 @@ def national_evidence(filename, data, act, index):
             raise ValueError("Nenet kombëtare nuk u identifikuan.")
         original = unit.text
         if filename.lower().endswith(".pdf") and re.match(r"^(?:Neni\s+)?\d",unit.reference):
-            original = reflow_pdf_article_text(original)
+            original = repair_albanian_pdf_spacing(reflow_pdf_article_text(original))
         result.append(Evidence(
             f"D{index}U{len(result)+1}", act.strip(), unit.reference,
             original, filename+" | SHA256 "+hashlib.sha256(data).hexdigest(),
@@ -180,11 +198,22 @@ def validate_finding(payload, candidates, *, allow_negative):
     return Finding(tuple(ids),status,comment)
 
 def _model(messages,account,token,post,*,max_tokens=1200):
-    response=post(f"{API_ROOT}/{account}/ai/run/{MODEL}",
+    response=None
+    for attempt in range(2):
+        try:
+            response=post(f"{API_ROOT}/{account}/ai/run/{MODEL}",
         headers={"Authorization":f"Bearer {token}","Content-Type":"application/json"},
         json={"messages":messages,"max_tokens":max_tokens,"stream":False,
               "chat_template_kwargs":{"enable_thinking":False}},timeout=90)
-    if response.status_code!=200:
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+            if attempt: raise
+            continue
+        if response.status_code not in {408,429,500,502,503,504} or attempt:
+            break
+        # One bounded retry; never retry authentication or other permanent errors.
+        import time
+        time.sleep(0.5)
+    if response is None or response.status_code!=200:
         raise ValueError("Shërbimi i analizës AI nuk u përgjigj me sukses.")
     raw=extract_translation(response.json()).strip()
     fence=chr(96)*3
@@ -342,8 +371,15 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
         return _model([{"role":"system","content":rules},
                        {"role":"user","content":context}],
                       account,token,post,max_tokens=4096)
+    def checked_call(rules,data,validate):
+        for attempt in range(2):
+            try:
+                return validate(call(rules,data))
+            except (DecisionValidationError,json.JSONDecodeError):
+                if attempt: raise
+                rules += "\nThe previous response failed schema/source validation. Return the exact requested JSON and literal source quotes."
     try:
-        requirements=parse_requirements(call(EXTRACTION_RULES,base),unit.text)
+        requirements=checked_call(EXTRACTION_RULES,base,lambda p:parse_requirements(p,unit.text))
         req_rows=[asdict(req) for req in requirements]
         selected,screen_complete,limit=progressive_candidates(selected,evidence,base,req_rows,call)
         if not screen_complete:
@@ -355,19 +391,19 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                  "all_uploaded_units_screened":screen_complete,
                  "user_confirms_relevant_corpus":corpus_confirmed,
                  "candidates":candidate_payload(selected,national_trees(evidence))}
-        first,fc,fi=parse_assessments(call(ASSESSMENT_RULES,context),requirements,
-                                      selected,allow_gap=allow_gap,language=language)
+        first,fc,fi=checked_call(ASSESSMENT_RULES,context,lambda p:parse_assessments(p,requirements,
+                                      selected,allow_gap=allow_gap,language=language))
         # Critical review re-examines the same source and requirement list.
         # It can identify omitted requirements or prune irrelevant evidence.
         # It must not silently replace disputed findings with a positive status.
         review_context={**context,"initial_assessment_to_challenge":{
             "assessments":[asdict(a) for a in first],"complete":fc,"issue":fi}}
-        second,sc,si=parse_assessments(call(ASSESSMENT_RULES+
+        second,sc,si=checked_call(ASSESSMENT_RULES+
             "\nAct as a critical reviewer. Reassess independently, then challenge the "
             "initial assessment. Reject unsupported conclusions and redundant evidence. "
             "Look especially for omitted legal elements, deadlines, conditions, exceptions, "
-            "institutional responsibilities and conflicts.",review_context),
-            requirements,selected,allow_gap=allow_gap,language=language)
+            "institutional responsibilities and conflicts.",review_context,
+            lambda p:parse_assessments(p,requirements,selected,allow_gap=allow_gap,language=language))
         decision=reconcile(first,second,first_complete=fc,review_complete=sc,
                            first_issue=fi,review_issue=si,language=language)
         # Validate all generated explanatory text before displaying it or
