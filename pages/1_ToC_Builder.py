@@ -47,7 +47,7 @@ def _load_analysis_ui():
     module = importlib.import_module("toc_analysis_ui")
     def compatible(value):
         return (
-            getattr(value, "UI_REVISION", 0) >= 4
+            getattr(value, "UI_REVISION", 0) >= 5
             and callable(getattr(value, "render_analysis_inputs", None))
             and callable(getattr(value, "render_analysis", None))
             and {"scope", "files"}.issubset(
@@ -142,7 +142,8 @@ if instrument_options:
 file_id = hashlib.sha256(
     source.name.encode("utf-8") + b"\0" + file_bytes
 ).hexdigest()[:24]
-if st.session_state.get("toc_prepared_source") != file_id:
+prepared_cache_id = "v5:"+file_id
+if st.session_state.get("toc_prepared_source") != prepared_cache_id:
     try:
         prepared_source = prepare_toc(source.name, file_bytes)
         if chosen_instrument is not None:
@@ -167,7 +168,7 @@ if st.session_state.get("toc_prepared_source") != file_id:
     except (ValueError, AssertionError) as exc:
         st.error(friendly_error(exc, context="toc"))
         st.stop()
-    st.session_state["toc_prepared_source"] = file_id
+    st.session_state["toc_prepared_source"] = prepared_cache_id
     st.session_state["toc_prepared_data"] = prepared_source
 prepared = st.session_state["toc_prepared_data"]
 
@@ -231,7 +232,7 @@ if not account_id or not api_token:
     st.error("Përkthimi AI nuk është i konfiguruar në ALBA.")
     st.stop()
 
-selected_translation = (prepared.source_id, output_language)
+selected_translation = ("v5", prepared.source_id, output_language)
 if st.session_state.get("toc_single_source_id") != selected_translation:
     st.session_state["toc_single_source_id"] = selected_translation
     st.session_state["toc_single_translations"] = {}
