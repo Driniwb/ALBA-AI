@@ -47,7 +47,7 @@ def _load_analysis_ui():
     module = importlib.import_module("toc_analysis_ui")
     def compatible(value):
         return (
-            getattr(value, "UI_REVISION", 0) >= 8
+            getattr(value, "UI_REVISION", 0) >= 9
             and callable(getattr(value, "render_analysis_inputs", None))
             and callable(getattr(value, "render_analysis", None))
             and {"scope", "files"}.issubset(
