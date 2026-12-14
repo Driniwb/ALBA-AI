@@ -50,9 +50,10 @@ class QuietUiTests(unittest.TestCase):
                 "scan_text_fields(", "safe = st.checkbox(",
             ),
             "pages/1_ToC_Builder.py": (
-                "prepare_toc(", "translate_unit(",
+                "prepare_toc(", "translate_reviewed(", "scan_text_fields(",
             ),
             "toc_workflow.py": ("screen_upload(",),
+            "toc_bilingual.py": ("translate_unit(", "_review(", "scan_text_fields("),
             "writing_assistant.py": (
                 "scan_text(", "selected_public_attachment(",
             ),
