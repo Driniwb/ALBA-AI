@@ -128,3 +128,21 @@ def validate_display_text(e,text,source_language,target):
     issues=critical_translation_issues(e.text,text,target_language=target)+extra_issues(e.text,text)
     if issues:
         raise TocQualityError(issues,reference=e.reference)
+
+def label_language(label,default):
+    if re.match(r"(?i)^\s*(?:ligj|udh[ëe]zim|vendim|urdh[ëe]r|rregullore|dekret|akt normativ|projekt(?:ligj|vendim))\b",label):
+        return "sq"
+    if re.match(r"(?i)^\s*(?:law|instruction|decision|order|regulation|decree|normative act|draft)\b",label):
+        return "en"
+    return default
+
+def translate_labels(labels,cache,languages,*,target,account,token,translator=translate_reviewed):
+    """Translate the full national titles once per supplied act; preserve identity."""
+    for key,label in labels.items():
+        if key in cache:
+            continue
+        if label_language(label,languages[key])==target:
+            cache[key]=label
+        else:
+            cache[key]=translator(Provision("Act title",label),account,token,target_language=target)[0]
+    return cache
