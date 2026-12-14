@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_units import split_toc_units
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 5
+ANALYSIS_REVISION = 6
 
 @dataclass(frozen=True)
 class Evidence:
@@ -338,7 +338,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                  "candidates":[{"id":e.id,"act":e.act,"reference":e.reference,"text":e.text}
                                for e in selected]}
         first,fc,fi=parse_assessments(call(ASSESSMENT_RULES,context),requirements,
-                                      selected,allow_gap=allow_gap)
+                                      selected,allow_gap=allow_gap,language=language)
         # Critical review re-examines the same source and requirement list.
         # It can identify omitted requirements or prune irrelevant evidence.
         # It must not silently replace disputed findings with a positive status.
