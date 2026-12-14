@@ -4,14 +4,15 @@ import re
 import streamlit as st
 import importlib
 import toc_analysis
-if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 7:
+if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 8:
     toc_analysis = importlib.reload(toc_analysis)
 from toc_analysis import national_evidence, analyse_unit_structured, export_analysis
 from toc_retrieval import LegalIndex
+from toc_context import LegalTree
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 10
+UI_REVISION = 11
 
 def render_analysis_inputs():
     """Show national uploads before any EU import or translation can stop the page."""
@@ -220,15 +221,11 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                 st.session_state["toc_retrieval_index"]=index
             index=st.session_state["toc_retrieval_index"]
             u=pending[0]
-            base=re.match(r"^(?:Neni\s+)?(\d+[a-z]?)\b",u.reference,re.I)
-            related=[v.text for v in prepared.units if v.reference!=u.reference and base and re.match(r"^(?:Neni\s+)?"+re.escape(base.group(1))+r"(?:\.|$)",v.reference,re.I)]
-            context="\n\n".join(related)
-            if len(context)>12000:
-                context=""  # avoid silently truncating a provision
+            context,context_complete=LegalTree(prepared.units).context(u)
             findings[u.reference]=analyse_unit_structured(u,(translations or {}).get(u.reference,""),
                 evidence,account=account,token=token,scope=scope,
                 corpus_confirmed=confirmed,language=output_language,eu_context=context,
-                retrieval_index=index,eu_act=prepared.title)
+                retrieval_index=index,eu_act=prepared.title,context_complete=context_complete)
         except Exception:
             # Do not expose document text, credentials or remote errors.
             st.session_state["toc_legal_running"]=False
