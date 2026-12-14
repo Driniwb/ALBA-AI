@@ -20,11 +20,15 @@ from toc_translation import translated_provisions
 from toc_quality import require_translation_quality
 from toc_units import split_toc_units
 from toc_instruments import identify_pdf_instruments
-from privacy_guard import BLOCK_NOTICE_SQ, screen_upload, scan_text_fields
+from privacy_guard import BLOCK_NOTICE_SQ, screen_upload, scan_text_fields, upload_block_message
 
 # Fixed public error explanations. Never echo extracted legal text, filenames,
 # source fragments, internal paths, or parser exceptions to the browser.
 _TOC_IMPORT_MESSAGES = {
+    **{reason: upload_block_message(reason) for reason in (
+        "personal_contact", "personal_identifier", "financial_identifier",
+        "credentials", "confidential_classification", "filename", "sensitive_pattern",
+    )},
     "pdf_read": (
         "PDF could not be read. Download the text-based PDF or DOCX of the "
         "individual legal act from EUR-Lex, then retry."
@@ -215,7 +219,7 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
                     pass
                 raise TocImportError("pdf_read")
             raise TocImportError("source_read")
-        raise ValueError(BLOCK_NOTICE_SQ)
+        raise TocImportError(checked.reason if checked.reason in _TOC_IMPORT_MESSAGES else "sensitive_pattern")
     try:
         extracted = extract_document(filename, data)
     except ValueError as exc:
