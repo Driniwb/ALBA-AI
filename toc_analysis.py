@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 7
+ANALYSIS_REVISION = 8
 
 @dataclass(frozen=True)
 class Evidence:
@@ -297,8 +297,7 @@ For N/A use na_basis eu_only, objective_scope, optional_not_exercised, or
 expired_no_effect. EU-only means no national duty to cooperate, apply or notify.
 An unexercised option requires national evidence of non-exercise; silence is
 not evidence. Accession-only duties are not automatically N/A.
-A shortlist or an unconfirmed national corpus cannot establish a missing legal
-requirement; use unresolved rather than invent a gap. An F-equivalent assessment
+A shortlist alone cannot establish a missing legal requirement. If all_uploaded_units_screened is true, the full supplied corpus was either retained as a candidate or screened for supporting/conflicting evidence; a gap may be assessed only if user_confirms_relevant_corpus is also true and no material uncertainty remains. An unconfirmed corpus cannot prove absence. Parent context is interpretative; cite only candidate IDs and their exact text, not context-only IDs. An F-equivalent assessment
 of a deferred obligation needs evidence of the deferred national application.
 Reasons must be concrete and short in the requested comment_language.
 Return only JSON:
@@ -313,15 +312,20 @@ If complete=false, give a concrete issue. No claims of Commission approval."""
 
 def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                             corpus_confirmed=False,language="sq",post=None,
-                            eu_context="",retrieval_index=None,eu_act=""):
+                            eu_context="",retrieval_index=None,eu_act="",context_complete=True):
     from toc_legal_rules import (
         DecisionValidationError,parse_requirements,parse_assessments,reconcile,
     )
     from dataclasses import asdict
+    from toc_progressive import progressive_candidates, candidate_payload
+    from toc_context import national_trees
     selected,complete=candidates_for(unit,translated_text,evidence,retrieval_index)
-    allow_gap=complete and corpus_confirmed
+
     def unresolved(sq,en):
         return Finding((),"",sq if language=="sq" else en)
+    if not context_complete:
+        return unresolved("Konteksti juridik i dispozitës tejkalon kufirin e analizës.",
+                          "The provision’s essential legal context exceeds the analysis limit.")
     if len(unit.text)>16000 or not selected:
         return unresolved("Njësia kërkon ndarje ose evidencë shtesë.",
                           "The unit requires further segmentation or evidence.")
@@ -340,11 +344,17 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                       account,token,post,max_tokens=4096)
     try:
         requirements=parse_requirements(call(EXTRACTION_RULES,base),unit.text)
-        context={**base,"requirements":[asdict(req) for req in requirements],
-                 "all_uploaded_units_in_context":complete,
+        req_rows=[asdict(req) for req in requirements]
+        selected,screen_complete,limit=progressive_candidates(selected,evidence,base,req_rows,call)
+        if not screen_complete:
+            return unresolved("Shqyrtimi i kuadrit kombëtar nuk mund të përfundojë brenda kufijve të analizës.",
+                              "Screening the uploaded national framework could not be completed within analysis limits.")
+        allow_gap=screen_complete and corpus_confirmed
+        context={**base,"requirements":req_rows,
+                 "all_uploaded_units_in_context":len(selected)==len(evidence),
+                 "all_uploaded_units_screened":screen_complete,
                  "user_confirms_relevant_corpus":corpus_confirmed,
-                 "candidates":[{"id":e.id,"act":e.act,"reference":e.reference,"text":e.text}
-                               for e in selected]}
+                 "candidates":candidate_payload(selected,national_trees(evidence))}
         first,fc,fi=parse_assessments(call(ASSESSMENT_RULES,context),requirements,
                                       selected,allow_gap=allow_gap,language=language)
         # Critical review re-examines the same source and requirement list.
@@ -357,7 +367,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
             "initial assessment. Reject unsupported conclusions and redundant evidence. "
             "Look especially for omitted legal elements, deadlines, conditions, exceptions, "
             "institutional responsibilities and conflicts.",review_context),
-            requirements,selected,allow_gap=allow_gap)
+            requirements,selected,allow_gap=allow_gap,language=language)
         decision=reconcile(first,second,first_complete=fc,review_complete=sc,
                            first_issue=fi,review_issue=si,language=language)
         # Validate all generated explanatory text before displaying it or
