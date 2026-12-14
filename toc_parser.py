@@ -213,12 +213,57 @@ def _refine(unit,start,layout):
         result.extend(_split_at(segment.text,sentence_cuts,segment.reference))
     return result
 
+def _attach_structure_headings(units):
+    result=list(units)
+    for i in range(1,len(result)):
+        current=result[i]
+        if not re.match(r"(?i)^(?:(?:Neni|Article)\s+)?\d",current.reference):
+            continue
+        prev=result[i-1]
+        lines=prev.text.split("\n")
+        for j in range(len(lines)-1,-1,-1):
+            if not _STRUCTURAL.match(lines[j].strip()):
+                continue
+            trailing=[line.strip() for line in lines[j+1:] if line.strip()]
+            # Only compact title material, not operative prose.
+            if len(trailing)>3 or any(len(line)>140 or _MODAL.search(line) or _marker(line) or _TERMINAL.search(line) for line in trailing):
+                break
+            body="\n".join(lines[:j])
+            heading="\n".join(lines[j:])
+            if body.strip():
+                result[i-1]=Provision(prev.reference,body)
+                result[i]=Provision(current.reference,heading+"\n"+current.text)
+            break
+    return result
+
 def split_document_units(text,*,filename="",data=None,national=False):
     """Production parser. The legacy parser remains a compatibility API."""
     text=text.replace("\r\n","\n").replace("\r","\n")
     layout=document_layout(filename,data,text) if data is not None else Layout()
     prefix,remaining=_enacting_units(text) if national else ([],text)
-    legacy=split_toc_units(remaining) if remaining.strip() else []
+    masked=remaining
+    if layout.tables and remaining:
+        offset=len(text)-len(remaining)
+        chars=list(remaining)
+        for pos,line in _lines(remaining):
+            if _table_at(layout,offset+pos) and line.strip():
+                # Replace first non-space character only in the temporary
+                # structural view. Length and line offsets remain identical.
+                p=pos+len(line)-len(line.lstrip())
+                if p<len(chars): chars[p]="¤"
+        masked="".join(chars)
+    legacy=split_toc_units(masked) if masked.strip() else []
+    if masked!=remaining:
+        restored=[];at=0
+        for u in legacy:
+            pos=masked.find(u.text,at)
+            if pos<0 or masked[at:pos].strip():
+                raise AssertionError("Table layout and text offsets disagree")
+            end=pos+len(u.text)
+            restored.append(Provision(u.reference,remaining[pos:end]))
+            at=end
+        if masked[at:].strip(): raise AssertionError("Unmapped table text")
+        legacy=restored
     if prefix and legacy and legacy[0].reference=="Introductory text / recitals":
         # The attached instrument title is operative context, not a second
         # preamble to discard. Preserve it with the first attached article.
@@ -226,7 +271,7 @@ def split_document_units(text,*,filename="",data=None,national=False):
         if not legacy:
             raise ValueError("Attached act has no identifiable provisions")
         legacy[0]=Provision(legacy[0].reference,title+"\n"+legacy[0].text)
-    units=prefix+legacy
+    units=_attach_structure_headings(prefix+legacy)
     out=[];cursor=0;annex_namespace=""
     for unit in units:
         start=text.find(unit.text,cursor)
