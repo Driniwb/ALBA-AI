@@ -32,6 +32,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
     st.subheader("Full ToC Analysis — analizë juridike paraprake")
     st.caption("Plotësimi i kolonave 3–7 nga aktet kombëtare të ngarkuara.")
     if not files:
+        st.info("Ngarko të paktën një akt kombëtar për të filluar Full ToC.")
         return
     if len(files)>12:
         st.warning("Në këtë pilot mund të analizohen deri në 12 akte.")
@@ -68,6 +69,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         st.session_state.pop("toc_legal_evidence",None)
     if not consent:
         st.session_state["toc_legal_running"]=False
+        st.info("Konfirmo autorizimin për analizën AI; ende nuk është kryer analizë juridike.")
         return
     if "toc_legal_evidence" not in st.session_state:
         try:
@@ -119,6 +121,6 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         except (ValueError,AssertionError):
             st.error("Eksporti u bllokua nga kontrolli i integritetit.")
             return
-        st.download_button("Shkarko Full ToC — draft për kontroll juridik",data=word,
-            file_name="ALBA_Full_ToC_Draft.docx",mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        st.download_button("Shkarko draftin e pjesshëm" if pending else "Shkarko Full ToC — draft për kontroll juridik",data=word,
+            file_name="ALBA_Partial_ToC_Draft.docx" if pending else "ALBA_Full_ToC_Draft.docx",mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             key="toc_full_download")
