@@ -6,7 +6,7 @@ from toc_analysis import national_evidence, analyse_unit, export_analysis
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 3
+UI_REVISION = 4
 
 def render_analysis_inputs():
     """Show national uploads before any EU import or translation can stop the page."""
@@ -84,93 +84,111 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
     if not files:
         st.session_state["toc_legal_running"]=False
         st.warning("Upload at least one national act." if en else "Ngarko të paktën një akt shqiptar.")
-        st.button(create_label,disabled=True,key="toc_start_analysis",type="primary")
         return
     if len(files)>12:
-        st.error("Maksimumi 12 akte kombëtare.")
+        st.error("Maximum 12 national acts." if en else "Maksimumi 12 akte kombëtare.")
         return
-    descriptors=[]
-    problems=[]
-    for i,file in enumerate(files,1):
-        data=file.getvalue()
-        digest=hashlib.sha256(data).hexdigest()
-        cache_key="toc_national_metadata_v3_"+digest
-        if cache_key not in st.session_state:
-            st.session_state[cache_key]=_local_reference(file.name,data)
-        suggested,problem=st.session_state[cache_key]
-        if problem:
-            problems.append(f"Akti {i}: {problem}")
-            continue
-        if suggested:
-            st.write(f"{i}. {suggested}")
-            with st.expander("Ndrysho referencën" if len(files)==1 else f"Ndrysho referencën — akti {i}"):
-                act=st.text_input("Referenca e aktit",value=suggested,
-                    key=f"toc_national_label_v3_{i}_{digest[:16]}")
-        else:
-            act=st.text_input(f"Referenca e aktit {i} — {file.name}",value="",
-                key=f"toc_national_label_v3_{i}_{digest[:16]}",
-                placeholder="Lloji, numri, data dhe titulli")
-            if not act.strip():
-                problems.append(f"Akti {i}: numri dhe data nuk u identifikuan nga titulli.")
-        # The already selected scope supplies the default status; mixed
-        # corpora can be labelled individually, without asserting verification.
-        if scope=="Legjislacioni në fuqi":
-            version="Në fuqi (sipas objektit të zgjedhur)"
-        else:
-            options=["Projektakt","Në fuqi","Tekst i integruar i propozuar"]
-            with st.expander(f"Statusi i aktit {i}"):
-                version=st.radio("Statusi",options,
-                    index=2 if scope.startswith("Kuadri") else 0,
-                    key=f"toc_national_status_v2_{i}_{digest[:16]}")
-        if act.strip():
-            descriptors.append((file.name,data,act.strip()+" ["+version+"]",digest))
-    for problem in problems:
-        st.warning(problem)
-    ready=not problems and len(descriptors)==len(files)
-    if not ready:
-        st.error("Resolve the national document issue shown above before creating the ToC." if en else "Zgjidh problemin e dokumentit kombëtar të treguar më sipër për të krijuar ToC.")
-        st.session_state["toc_legal_running"]=False
-        st.button(create_label,disabled=True,key="toc_start_analysis",type="primary")
-        return
-    consent_key=hashlib.sha256(repr((prepared.source_id,scope,[(d[2],d[3]) for d in descriptors])).encode()).hexdigest()[:20]
-    with st.expander("Opsione të analizës"):
-        confirmed=st.checkbox("Aktet e ngarkuara mbulojnë kuadrin relevant ligjor",
-            key="toc_corpus_confirmed_v2_"+consent_key)
-        st.caption("Pa këtë konfirmim, mungesa e evidencës nuk klasifikohet si mospërputhje.")
-    key=hashlib.sha256(repr((prepared.source_id,output_language,scope,confirmed,
-          [(d[2],d[3],d[0]) for d in descriptors])).encode()).hexdigest()
+
+    # Render the primary action before screening and reading national documents.
+    uploads=[(file.name,file.getvalue()) for file in files]
+    fingerprints=[(name,hashlib.sha256(data).hexdigest()) for name,data in uploads]
+    input_key=hashlib.sha256(repr((prepared.source_id,scope,output_language,
+                                 fingerprints)).encode()).hexdigest()
+    confirmed=st.checkbox(
+        "The uploaded acts cover all relevant national legislation"
+        if en else "Aktet e ngarkuara mbulojnë të gjithë legjislacionin kombëtar relevant",
+        key="toc_corpus_v4_"+input_key[:20],
+        help="Optional. Missing evidence is not automatically a legal gap."
+        if en else "Opsionale. Mungesa e evidencës nuk nënkupton automatikisht mangësi juridike.")
+    key=hashlib.sha256(repr((input_key,confirmed)).encode()).hexdigest()
     if st.session_state.get("toc_legal_key")!=key:
         st.session_state["toc_legal_key"]=key
         st.session_state["toc_legal_results"]={}
         st.session_state["toc_legal_running"]=False
         st.session_state["toc_legal_error"]=False
         st.session_state["toc_legal_authorized"]=False
-        st.session_state.pop("toc_legal_evidence",None)
+        for field in ("toc_legal_evidence","toc_legal_descriptors","toc_legal_metadata"):
+            st.session_state.pop(field,None)
     if not st.session_state.get("toc_legal_authorized"):
-        st.caption("By selecting Create ToC, you authorise analysis of these public legal texts by Cloudflare Workers AI. The result is a legal draft." if en else "Me klikimin e Krijo ToC autorizon analizën e këtyre akteve publike te Cloudflare Workers AI. Rezultati është draft juridik.")
-        if st.button(create_label,key="toc_start_analysis",type="primary",use_container_width=True):
-            st.session_state["toc_legal_authorized"]=True
-            st.session_state["toc_legal_running"]=True
-            st.rerun()
-        return
+        st.caption("By selecting Create ToC, you authorise analysis of these public legal texts by Cloudflare Workers AI."
+                   if en else "Me klikimin e Krijo ToC autorizon analizën e këtyre akteve publike te Cloudflare Workers AI.")
+        if not st.button(create_label,key="toc_start_analysis",type="primary",use_container_width=True):
+            return
+        st.session_state["toc_legal_authorized"]=True
+        st.session_state["toc_legal_running"]=True
+        st.session_state["toc_legal_error"]=False
+        st.rerun()
+
+    if "toc_legal_descriptors" not in st.session_state:
+        if "toc_legal_metadata" not in st.session_state:
+            with st.spinner("Reading national legislation…" if en else "Po lexohen aktet shqiptare…"):
+                metadata=[]
+                for name,data in uploads:
+                    try:
+                        metadata.append(_local_reference(name,data))
+                    except Exception:
+                        metadata.append(("", "The document could not be read." if en else "Dokumenti nuk mund të lexohet."))
+                st.session_state["toc_legal_metadata"]=metadata
+        descriptors=[]
+        needs_confirmation=False
+        for i,((name,data),(_,digest),(suggested,problem)) in enumerate(
+                zip(uploads,fingerprints,st.session_state["toc_legal_metadata"]),1):
+            if problem:
+                st.error(f"{name}: {problem}")
+                st.session_state["toc_legal_running"]=False
+                if st.button("Retry document reading" if en else "Provo përsëri leximin",key="toc_retry_metadata"):
+                    st.session_state.pop("toc_legal_metadata",None)
+                    st.session_state["toc_legal_authorized"]=False
+                    st.rerun()
+                return
+            act=suggested
+            if not act:
+                needs_confirmation=True
+                act=st.text_input(("Act reference" if en else "Referenca e aktit")+" — "+name,
+                    key=f"toc_manual_reference_v4_{i}_{digest[:16]}")
+            if scope=="Legjislacioni në fuqi":
+                version="Në fuqi (sipas objektit të zgjedhur)"
+            else:
+                needs_confirmation=True
+                options=["Projektakt","Në fuqi","Tekst i integruar i propozuar"]
+                version=st.radio(("Document status" if en else "Statusi i aktit")+" — "+name,
+                    options,index=2 if scope.startswith("Kuadri") else 0,
+                    key=f"toc_national_status_v4_{i}_{digest[:16]}")
+            if act.strip():
+                descriptors.append((name,data,act.strip()+" ["+version+"]",digest))
+        if len(descriptors)!=len(uploads):
+            st.session_state["toc_legal_running"]=False
+            st.warning("Enter the missing act reference." if en else "Plotëso referencën që mungon.")
+            return
+        if needs_confirmation:
+            st.session_state["toc_legal_running"]=False
+            if not st.button("Confirm and create ToC" if en else "Konfirmo dhe krijo ToC",
+                             key="toc_confirm_metadata",type="primary"):
+                return
+        st.session_state["toc_legal_descriptors"]=descriptors
+        st.session_state["toc_legal_running"]=True
+    descriptors=st.session_state["toc_legal_descriptors"]
     if "toc_legal_evidence" not in st.session_state:
         try:
             evidence=[]
-            for i,(name,data,act,_) in enumerate(descriptors,1):
-                evidence.extend(national_evidence(name,data,act,i))
+            with st.spinner("Structuring national legislation…" if en else "Po strukturohen aktet shqiptare…"):
+                for i,(name,data,act,_) in enumerate(descriptors,1):
+                    evidence.extend(national_evidence(name,data,act,i))
             st.session_state["toc_legal_evidence"]=evidence
         except (ValueError,AssertionError):
             st.error("Një akt kombëtar nuk mund të strukturohet. Kontrolloni tekstin, nenet ose anekset.")
             st.session_state["toc_legal_running"]=False
             if st.button("Provo përsëri",key="toc_retry_import"):
                 st.session_state["toc_legal_authorized"]=False
+                st.session_state.pop("toc_legal_descriptors",None)
+                st.session_state.pop("toc_legal_metadata",None)
                 st.rerun()
             return
     evidence=st.session_state["toc_legal_evidence"]
     findings=st.session_state["toc_legal_results"]
     pending=[u for u in prepared.units if u.reference not in findings]
-    st.caption(f"{len(evidence)} njësi kombëtare të identifikuara.")
-    st.progress(len(findings)/len(prepared.units),text=f"Analizuar {len(findings)} / {len(prepared.units)} njësi të BE-së")
+    st.caption(f"{len(evidence)} national provisions identified." if en else f"{len(evidence)} njësi kombëtare të identifikuara.")
+    st.progress(len(findings)/len(prepared.units),text=(f"Analysed {len(findings)} / {len(prepared.units)} EU provisions" if en else f"Analizuar {len(findings)} / {len(prepared.units)} njësi të BE-së"))
     if pending and not st.session_state["toc_legal_running"]:
         if st.session_state["toc_legal_error"]:
             st.error("Analiza u ndërpre (shërbimi AI ose kontrolli i evidencës). Rezultatet ekzistuese ruhen.")
@@ -209,6 +227,6 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         except (ValueError,AssertionError):
             st.error("Eksporti u bllokua nga kontrolli i integritetit.")
             return
-        st.download_button("Shkarko draftin e pjesshëm" if pending else "Shkarko Full ToC — draft për kontroll juridik",data=word,
+        st.download_button(("Download partial draft" if pending else "Download Full ToC (.docx)") if en else ("Shkarko draftin e pjesshëm" if pending else "Shkarko Full ToC (.docx)"),data=word,
             file_name="ALBA_Partial_ToC_Draft.docx" if pending else "ALBA_Full_ToC_Draft.docx",mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             key="toc_full_download")
