@@ -49,3 +49,34 @@ def validated_stage(cache,rules,data,call,validate):
     if cache is not None:
         cache[key]=result
     return result
+
+
+class RequestMetrics:
+    """Thread-safe counters, no payloads, credentials, or legal text retained."""
+    def __init__(self,post=None):
+        import requests
+        from threading import Lock
+        self.post=post or requests.post
+        self.lock=Lock()
+        self.count=0
+        self.errors=0
+        self.seconds=0.0
+        self.statuses={}
+    def __call__(self,*args,**kwargs):
+        from time import perf_counter
+        start=perf_counter()
+        status="exception"
+        try:
+            response=self.post(*args,**kwargs)
+            status=str(response.status_code)
+            return response
+        finally:
+            with self.lock:
+                self.count+=1
+                self.seconds+=perf_counter()-start
+                self.statuses[status]=self.statuses.get(status,0)+1
+                if status!="200": self.errors+=1
+    def snapshot(self):
+        with self.lock:
+            return {"requests":self.count,"errors":self.errors,"request_seconds":round(self.seconds,3),
+                    "http_statuses":dict(self.statuses)}
