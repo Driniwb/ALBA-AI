@@ -357,8 +357,13 @@ def localised_reference(reference,language):
         raise ValueError("Unsupported output language")
     reference=re.sub(r"(?i)^(?:Neni|Article)\s+(?=\d)",
                      "Article " if language=="en" else "Neni ",reference)
+    def annex_label(match):
+        original=match.group(0).strip()
+        if language=="en":
+            return (original if original.casefold()=="annex" else "Annex")+" "
+        return (original if original.casefold() in {"aneksi","aneks","shtojca"} else "ANEKSI")+" "
     reference=re.sub(r"(?i)^(?:Annex|Aneksi|Aneks|Shtojca)\s+(?=[IVXLCDM0-9A-Z])",
-                     "ANNEX " if language=="en" else "ANEKSI ",reference)
+                     annex_label,reference)
     reference=re.sub(r"(?i)( / )(?:Article|Neni)\s+(?=\d)",
                      r"\1"+("Article " if language=="en" else "Neni "),reference)
     return reference
