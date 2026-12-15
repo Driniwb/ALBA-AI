@@ -393,7 +393,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
         requirements=checked_call(EXTRACTION_RULES,base,lambda p:parse_requirements(p,unit.text))
         req_rows=[asdict(req) for req in requirements]
         if audit is not None: audit["requirements"]=req_rows
-        selected,screen_complete,limit=progressive_candidates(selected,evidence,base,req_rows,call,prepared=corpus,checked_call=checked_call)
+        selected,screen_complete,limit=progressive_candidates(selected,evidence,base,req_rows,call,prepared=corpus,checked_call=checked_call,audit=audit)
         if audit is not None:
             audit.update(screen_complete=screen_complete,screen_limit=limit,candidate_ids=[e.id for e in selected],uploaded_count=len(evidence))
         if not screen_complete:
