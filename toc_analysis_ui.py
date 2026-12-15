@@ -15,7 +15,7 @@ from toc_performance import run_batch, BATCH_ROWS, RequestMetrics
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 15
+UI_REVISION = 16
 
 def render_analysis_inputs():
     """Show national uploads before any EU import or translation can stop the page."""
@@ -119,7 +119,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         for field in ("toc_legal_evidence","toc_legal_descriptors","toc_legal_metadata","toc_retrieval_index",
                       "toc_national_display","toc_national_labels","toc_national_languages","toc_pending_finding",
                       "toc_prepared_corpus","toc_eu_tree","toc_row_checkpoints","toc_assessed_rows",
-                      "toc_decision_audits","toc_request_metrics"):
+                      "toc_decision_audits","toc_request_metrics","toc_drafting_state"):
             st.session_state.pop(field,None)
     if not st.session_state.get("toc_legal_authorized"):
         st.caption("By selecting Create ToC, you authorise analysis and, where needed, translation of these public legal texts by Cloudflare Workers AI."
@@ -310,3 +310,8 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         st.download_button(("Download partial draft" if pending else "Download Full ToC (.docx)") if en else ("Shkarko draftin e pjesshëm" if pending else "Shkarko Full ToC (.docx)"),data=word,
             file_name="ALBA_Partial_ToC_Draft.docx" if pending else "ALBA_Full_ToC_Draft.docx",mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             key="toc_full_download")
+
+        if not pending:
+            from toc_drafting_ui import render_drafting
+            render_drafting(prepared,findings,evidence,st.session_state.get("toc_decision_audits",{}),
+                scope=scope,confirmed=confirmed,language=output_language,analysis_key=key)
