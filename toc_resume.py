@@ -21,8 +21,8 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True,
         separators=(",",":")).encode()).hexdigest()
 
-def project_identity(units,evidence,scope,language,confirmed):
-    return _digest([SCHEMA,scope,language,bool(confirmed),
+def project_identity(units,evidence,scope,language,confirmed,*,title=""):
+    return _digest([SCHEMA,title,scope,language,bool(confirmed),
         [[u.reference,u.text] for u in units],
         [[e.id,e.act,e.reference,e.text,e.source] for e in evidence]])
 
@@ -129,7 +129,7 @@ def resume_word(data,units,evidence,scope,language):
             full+=" (proposed consolidated text)" if language=="en" else " (tekst i integruar i propozuar)"
         expected[code]=full
     if names!=expected or not any(line.startswith(scope_name+" · ") for line in header):
-        return {},{},0
+        return {},{},sum(bool(table.rows[i].cells[5].text.strip()) for i in operative_row_indices(table))
     by_ref={}
     for code,key in groups.items():
         for e in evidence:
