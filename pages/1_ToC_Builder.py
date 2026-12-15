@@ -253,6 +253,7 @@ if st.session_state.get("toc_single_source_id") != selected_translation:
     st.session_state["toc_single_running"] = False
     st.session_state["toc_single_error"] = None
     st.session_state["toc_single_checks"] = {}
+    st.session_state["toc_single_repair"] = {}
     st.session_state.pop("toc_eu_display_title",None)
     st.session_state["toc_translation_tree"]=LegalTree(prepared.units)
     st.session_state["toc_eu_translation_metrics"]=RequestMetrics(post=session_transport(st.session_state,st.secrets))
@@ -287,21 +288,28 @@ if pending or not st.session_state.get("toc_eu_display_title"):
             for unit in ([title_unit] if title_pending else [])+pending[:(2 if title_pending else 3)]:
                 try:
                     legal_context="" if unit is title_unit else "\n\n".join(p.reference+"\n"+p.text for p in st.session_state["toc_translation_tree"].ancestors(unit))
+                    repair=st.session_state.get("toc_single_repair",{})
                     result, checks = translate_reviewed(
                         unit, account_id=account_id, api_token=api_token,
                         target_language=output_language,legal_context=legal_context,
                         post=st.session_state["toc_eu_translation_metrics"],
+                        initial_feedback=repair.get(unit.reference,""),
                     )
                     if scan_text_fields(result, public_legal=True).blocked:
                         raise ValueError(BLOCK_NOTICE)
+                    st.session_state.setdefault("toc_single_repair",{}).pop(unit.reference,None)
                     if unit is title_unit:
                         st.session_state["toc_eu_display_title"]=result
                     else:
                         translations[unit.reference] = result
                         st.session_state["toc_single_checks"][unit.reference] = checks
                 except (ValueError, AssertionError) as exc:
+                    if isinstance(exc,TocQualityError):
+                        feedback=getattr(exc,"resume_feedback","")
+                        if feedback:
+                            st.session_state.setdefault("toc_single_repair",{})[unit.reference]=feedback
                     st.session_state["toc_single_error"] = (
-                        str(exc) if isinstance(exc, TocQualityError) else
+                        (str(exc)+("\nVërejtja e kontrollit automatik (për verifikim): "+getattr(exc,"repair_feedback","") if getattr(exc,"repair_feedback","") else "")) if isinstance(exc, TocQualityError) else
                         service_message(exc) or friendly_error(exc, context="toc")
                     )
                     st.session_state["toc_single_running"] = False
