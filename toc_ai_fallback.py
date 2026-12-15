@@ -131,7 +131,7 @@ class TextFallback:
         try:
             response=self._request("Gemini",f"{GEMINI_ROOT}/{self.model}:generateContent",
                 headers={"x-goog-api-key":self._gemini_key,"Content-Type":"application/json"},
-                json=data,timeout=timeout)
+                json=data,timeout=timeout,allow_redirects=False)
         except requests.exceptions.RequestException:
             raise ProviderUnavailable("Gemini","NETWORK") from None
         if response.status_code!=200:
@@ -177,3 +177,23 @@ def service_message(error,language="sq"):
     if error.provider=="Cloudflare" and error.code=="3040":
         return "Cloudflare: kapaciteti është përkohësisht i zënë (3040). Puna e përfunduar ruhet në këtë sesion."
     return f"{error.provider}: {error.code}. Puna e përfunduar ruhet në këtë sesion."
+
+
+def session_transport(state,secrets):
+    """Called on the Streamlit thread; reusable across all ToC stages."""
+    import hashlib
+    def secret(name):
+        try:
+            value=secrets.get(name,"")
+            return value.strip() if isinstance(value,str) else ""
+        except Exception:
+            return ""
+    key=secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
+    model=secret("GEMINI_MODEL") or GEMINI_MODEL
+    # A digest only, never expose credentials or store them in diagnostics.
+    identity=hashlib.sha256((model+"\0"+key+"\0"+secret("CLOUDFLARE_ACCOUNT_ID")+"\0"+
+                             secret("CLOUDFLARE_API_TOKEN")).encode()).hexdigest()
+    if state.get("toc_ai_transport_identity")!=identity or "toc_ai_transport" not in state:
+        state["toc_ai_transport"]=TextFallback(key,model=model)
+        state["toc_ai_transport_identity"]=identity
+    return state["toc_ai_transport"]
