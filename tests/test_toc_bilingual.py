@@ -117,7 +117,7 @@ class BilingualTests(unittest.TestCase):
         self.assertEqual([row.cells[i].text for i in (0,2,3,4,5,6)],
                          ["1.1","1.1","4.1","1. The authority performs checks.","F","—"])
         self.assertIn("Instruction No 6",doc.tables[0].rows[0].cells[2].text)
-        self.assertIn(e.act,"\n".join(p.text for p in doc.paragraphs))
+        self.assertIn(e.act,doc.tables[0].rows[0].cells[2].text)
         self.assertEqual(e.text,"1. Autoriteti kryen kontrolle.")
 
     def test_contextual_glossary(self):
