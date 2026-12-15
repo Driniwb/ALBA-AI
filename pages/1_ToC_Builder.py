@@ -17,6 +17,7 @@ from toc_instruments import identify_pdf_instruments, extract_pdf_instrument
 from privacy_guard import screen_upload
 from toc_bilingual import translate_reviewed, TRANSLATION_REVISION
 from toc_context import LegalTree
+from toc_performance import RequestMetrics
 from toc_builder import Provision
 from toc_quality import TocQualityError
 from privacy_guard import BLOCK_NOTICE, scan_text_fields
@@ -49,7 +50,7 @@ def _load_analysis_ui():
     module = importlib.import_module("toc_analysis_ui")
     def compatible(value):
         return (
-            getattr(value, "UI_REVISION", 0) >= 14
+            getattr(value, "UI_REVISION", 0) >= 15
             and callable(getattr(value, "render_analysis_inputs", None))
             and callable(getattr(value, "render_analysis", None))
             and {"scope", "files"}.issubset(
@@ -253,6 +254,7 @@ if st.session_state.get("toc_single_source_id") != selected_translation:
     st.session_state["toc_single_checks"] = {}
     st.session_state.pop("toc_eu_display_title",None)
     st.session_state["toc_translation_tree"]=LegalTree(prepared.units)
+    st.session_state["toc_eu_translation_metrics"]=RequestMetrics()
 
 translations = st.session_state["toc_single_translations"]
 pending = [unit for unit in prepared.units if not translations.get(unit.reference, "").strip()]
@@ -285,6 +287,7 @@ if pending or not st.session_state.get("toc_eu_display_title"):
                     result, checks = translate_reviewed(
                         unit, account_id=account_id, api_token=api_token,
                         target_language=output_language,legal_context=legal_context,
+                        post=st.session_state["toc_eu_translation_metrics"],
                     )
                     if scan_text_fields(result, public_legal=True).blocked:
                         raise ValueError(BLOCK_NOTICE)
