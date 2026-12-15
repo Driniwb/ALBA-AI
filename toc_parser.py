@@ -295,8 +295,9 @@ def split_document_units(text,*,filename="",data=None,national=False):
         cursor=start+len(unit.text)
     if text[cursor:].strip():
         raise AssertionError("Refined units omitted source text")
-    if len(out)>_MAX_UNITS:
-        raise ValueError("Too many legal units (more than 750); split the directive.")
+    limit=1800 if national else _MAX_UNITS
+    if len(out)>limit:
+        raise ValueError(f"Too many legal units (more than {limit}); split the document.")
     return out
 
 def supported_national_tables(filename,data,text,units):
