@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime,timezone,timedelta
 from threading import Lock,local
 from time import time
+from math import ceil,isfinite
+from zoneinfo import ZoneInfo
 import re
 import requests
 
@@ -45,6 +47,47 @@ def cf_error_code(response):
 def next_utc_day(now):
     t=datetime.fromtimestamp(now,tz=timezone.utc)
     return (t.replace(hour=0,minute=0,second=0,microsecond=0)+timedelta(days=1)).timestamp()
+
+def gemini_rate_limit(response,now):
+    """Only use known quota categories and numeric retry metadata."""
+    codes=set()
+    delay=0.0
+    try:
+        details=response.json().get("error",{}).get("details",[])
+        for item in details:
+            if not isinstance(item,dict):
+                continue
+            kind=item.get("@type","")
+            if kind=="type.googleapis.com/google.rpc.QuotaFailure":
+                for violation in item.get("violations",[]):
+                    if not isinstance(violation,dict):
+                        continue
+                    key=str(violation.get("quotaId",""))+" "+str(violation.get("quotaMetric",""))
+                    key=key.casefold().replace("_","").replace("/","")
+                    if "perday" in key or "daily" in key:
+                        codes.add("DAILY_QUOTA")
+                    elif "perminute" in key:
+                        codes.add("TOKEN_RATE" if "token" in key else "REQUEST_RATE")
+            elif kind=="type.googleapis.com/google.rpc.RetryInfo":
+                raw=item.get("retryDelay","")
+                if isinstance(raw,str) and re.fullmatch(r"\d+(?:\.\d+)?s",raw):
+                    delay=max(delay,float(raw[:-1]))
+    except (AttributeError,TypeError,ValueError,OverflowError):
+        pass
+    try:
+        raw=response.headers.get("Retry-After","")
+        if isinstance(raw,str) and raw.isdigit():
+            delay=max(delay,float(raw))
+    except (AttributeError,TypeError,ValueError,OverflowError):
+        pass
+    if "DAILY_QUOTA" in codes:
+        local_now=datetime.fromtimestamp(now,ZoneInfo("America/Los_Angeles"))
+        next_day=(local_now+timedelta(days=1)).replace(hour=0,minute=0,second=0,microsecond=0)
+        return "DAILY_QUOTA",next_day.timestamp()
+    code=next(iter(codes)) if len(codes)==1 else "HTTP_429"
+    if not isfinite(delay):
+        delay=60
+    return code,now+max(60,min(delay,86400))
 
 def gemini_payload(payload):
     if not isinstance(payload,dict) or payload.get("stream") is not False:
@@ -103,6 +146,8 @@ class TextFallback:
         self._local=local()
         self._until=0.0
         self._reason=""
+        self._gemini_until=0.0
+        self._gemini_reason=""
         self._counts={"Cloudflare":0,"Gemini":0}
     def provider_used(self):
         return getattr(self._local,"provider","")
@@ -112,7 +157,8 @@ class TextFallback:
     def snapshot(self):
         with self._lock:
             return {"provider_requests":dict(self._counts),"cloudflare_error":self._reason,
-                    "cloudflare_paused":self._clock()<self._until}
+                    "cloudflare_paused":self._clock()<self._until,
+                    "gemini_error":self._gemini_reason,"gemini_retry_after":max(0,ceil(self._gemini_until-self._clock()))}
     def _request(self,provider,url,**kwargs):
         with self._lock:
             self._counts[provider]+=1
@@ -125,6 +171,9 @@ class TextFallback:
             self._until=max(self._until,until)
             self._reason=reason
     def _gemini(self,payload,timeout):
+        with self._lock:
+            if self._clock()<self._gemini_until:
+                raise ProviderUnavailable("Gemini",self._gemini_reason)
         # Screen the original prompts again before transmitting to the
         # second provider. Never forward Cloudflare headers or credentials.
         data=gemini_payload(payload)
@@ -137,6 +186,12 @@ class TextFallback:
                 json=data,timeout=timeout,allow_redirects=False)
         except requests.exceptions.RequestException:
             raise ProviderUnavailable("Gemini","NETWORK") from None
+        if response.status_code==429:
+            code,until=gemini_rate_limit(response,self._clock())
+            with self._lock:
+                self._gemini_until=max(self._gemini_until,until)
+                self._gemini_reason=code
+            raise ProviderUnavailable("Gemini",code)
         if response.status_code!=200:
             raise ProviderUnavailable("Gemini","HTTP_"+str(response.status_code))
         try:
@@ -173,6 +228,10 @@ class TextFallback:
 def service_message(error,language="sq"):
     if not isinstance(error,ProviderUnavailable):
         return None
+    if error.provider=="Gemini" and error.code in {"DAILY_QUOTA","TOKEN_RATE","REQUEST_RATE","HTTP_429"}:
+        labels={"DAILY_QUOTA":("daily quota","kuota ditore"),"TOKEN_RATE":("input token rate","kufiri i tokenëve në minutë"),"REQUEST_RATE":("request rate","kufiri i kërkesave në minutë"),"HTTP_429":("rate limit or capacity (exact cause unknown)","kufizim kuote ose kapaciteti (shkaku i saktë i pakonfirmuar)")}
+        label=labels[error.code][0 if language=="en" else 1]
+        return ("Gemini: "+label+". Completed work remains in this session." if language=="en" else "Gemini: "+label+". Puna e përfunduar ruhet në këtë sesion.")
     if language=="en":
         return f"{error.provider}: {error.code}. Completed work remains in this session."
     if error.provider=="Cloudflare" and error.code=="3036":
@@ -194,7 +253,7 @@ def session_transport(state,secrets):
     key=secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
     model=secret("GEMINI_MODEL") or GEMINI_MODEL
     # A digest only, never expose credentials or store them in diagnostics.
-    identity=hashlib.sha256((model+"\0"+key+"\0"+secret("CLOUDFLARE_ACCOUNT_ID")+"\0"+
+    identity=hashlib.sha256(("v2\0"+model+"\0"+key+"\0"+secret("CLOUDFLARE_ACCOUNT_ID")+"\0"+
                              secret("CLOUDFLARE_API_TOKEN")).encode()).hexdigest()
     if state.get("toc_ai_transport_identity")!=identity or "toc_ai_transport" not in state:
         state["toc_ai_transport"]=TextFallback(key,model=model)
