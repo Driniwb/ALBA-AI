@@ -49,6 +49,28 @@ class ArticleMapTests(unittest.TestCase):
                 scope="Legjislacioni në fuqi",language="en",article_map=self.mapping,
                 exhaustive=False,corpus_confirmed=True)
         self.assertEqual(f.status,"")
+    def test_immutable_source_id_avoids_transcription_error(self):
+        source="Neni 1\n1. Kjo direktivë përcakton kushtet e hyrjes."
+        payload={"requirements":[{"source_id":"EU1","kind":"scope","description":"Kushtet e hyrjes"}]}
+        reqs=parse_requirements(payload,source,allow_source_id=True)
+        self.assertEqual(reqs[0].anchor,source)
+        with self.assertRaises(DecisionValidationError):
+            parse_requirements(payload,source)
+        payload["requirements"][0]["source_id"]="EU2"
+        with self.assertRaises(DecisionValidationError):
+            parse_requirements(payload,source,allow_source_id=True)
+
+    def test_production_extraction_with_source_id(self):
+        extraction={"requirements":[{"source_id":"EU1","kind":"definition",
+                                     "description":"Definition of seasonal worker"}]}
+        good=assessment(self.national.id,self.national.text)
+        with patch("toc_analysis._model",side_effect=[extraction,good,good]) as model:
+            finding=analyse_unit_structured(self.unit,"",self.evidence,account="a",token="t",
+                scope="Legjislacioni në fuqi",language="en",article_map=self.mapping,exhaustive=False)
+        self.assertEqual(model.call_count,3)
+        self.assertEqual(finding.status,"F")
+        self.assertEqual(finding.requirements[0].requirement.anchor,self.unit.text)
+
     def test_unique_whitespace_layout_recovers_original_quote(self):
         rows={"requirements":[{"anchor":"The authority shall inspect.",
                    "kind":"obligation","description":"Inspection"}]}
