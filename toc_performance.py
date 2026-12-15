@@ -76,6 +76,10 @@ class RequestMetrics:
                 self.seconds+=perf_counter()-start
                 self.statuses[status]=self.statuses.get(status,0)+1
                 if status!="200": self.errors+=1
+    def provider_used(self):
+        getter=getattr(self.post,"provider_used",None)
+        return getter() if callable(getter) else ""
+
     def snapshot(self):
         with self.lock:
             return {"requests":self.count,"errors":self.errors,"request_seconds":round(self.seconds,3),
