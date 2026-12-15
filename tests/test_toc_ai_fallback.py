@@ -137,6 +137,37 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(_model(BODY["messages"],"test","test",router),{"requirements":[]})
         self.assertEqual(post.call_count,3)
 
+    def test_gemini_503_retries_once_with_pacing(self):
+        from toc_ai_fallback import GeminiPacer
+        clock=[0.]
+        starts=[]
+        def sleeper(seconds):
+            clock[0]+=seconds
+        pacer=GeminiPacer(clock=lambda:clock[0],sleeper=sleeper)
+        replies=iter([response(503,{}),gemini()])
+        def post(url,**kwargs):
+            if url==URL:
+                return cf_error(3040)
+            starts.append(clock[0])
+            return next(replies)
+        router=TextFallback("test-google",post=post,clock=lambda:100,pacer=pacer)
+        self.assertEqual(call(router).status_code,200)
+        self.assertEqual(len(starts),2)
+        self.assertGreaterEqual(starts[1]-starts[0],5.2)
+
+    def test_gemini_persistent_503_stops_after_two_attempts(self):
+        from toc_ai_fallback import GeminiPacer
+        clock=[0.]
+        def sleeper(seconds):
+            clock[0]+=seconds
+        pacer=GeminiPacer(clock=lambda:clock[0],sleeper=sleeper)
+        post=Mock(side_effect=[cf_error(3040),response(503,{}),response(503,{})])
+        router=TextFallback("test-google",post=post,pacer=pacer)
+        with self.assertRaises(ProviderUnavailable) as ctx:
+            call(router)
+        self.assertEqual(ctx.exception.code,"HTTP_503")
+        self.assertEqual(post.call_count,3)
+
     def test_pacer_spaces_requests_across_routers(self):
         from toc_ai_fallback import GeminiPacer
         clock=[0.]
