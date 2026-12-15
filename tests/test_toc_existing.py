@@ -45,6 +45,23 @@ class ExistingTocTests(unittest.TestCase):
         row=Document(BytesIO(word)).tables[0].rows[3]
         self.assertEqual([c.text for c in row.cells[2:]],["1.1","3.1","The authority performs checks.","F","—"])
 
+    def test_clean_export_keeps_legal_comments_not_technical_notices(self):
+        data=sample("en")
+        p=import_existing_toc("table.docx",data,"en")
+        evidence=[Evidence("D1U1","Law 79/2021","3.1","The authority performs checks.","law.pdf | SHA256 dummy")]
+        failure=Finding((),"","The assessment did not pass requirement and evidence validation.")
+        word=export_analysis(data,p.units,{"1.1":failure},evidence,
+            scope="Legjislacioni në fuqi",language="en",preserve_existing=True,targeted_analysis=True)
+        doc=Document(BytesIO(word))
+        self.assertEqual(doc.tables[0].rows[3].cells[6].text,"")
+        self.assertIn("Partial assessment",doc.tables[0].rows[0].cells[2].text)
+        self.assertNotIn("SHA256", "\n".join(p.text for p in doc.paragraphs))
+        self.assertEqual([p.text for p in doc.paragraphs],[p.text for p in Document(BytesIO(data)).paragraphs])
+        finding=Finding(("D1U1",),"P","Reporting requirement not covered.")
+        word=export_analysis(data,p.units,{"1.1":finding},evidence,
+            scope="Legjislacioni në fuqi",language="en",preserve_existing=True)
+        self.assertEqual(Document(BytesIO(word)).tables[0].rows[3].cells[6].text,"Reporting requirement not covered.")
+
     def test_existing_assessment_requires_explicit_replace(self):
         data=change(sample(),lambda d:setattr(d.tables[0].rows[3].cells[5],"text","F"))
         with self.assertRaisesRegex(ValueError,"Kolonat 3"):
