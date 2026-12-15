@@ -54,7 +54,7 @@ def _load_analysis_ui():
     module = importlib.import_module("toc_analysis_ui")
     def compatible(value):
         return (
-            getattr(value, "UI_REVISION", 0) >= 24
+            getattr(value, "UI_REVISION", 0) >= 25
             and callable(getattr(value, "render_analysis_inputs", None))
             and callable(getattr(value, "render_analysis", None))
             and {"scope", "files"}.issubset(
@@ -98,6 +98,7 @@ if existing_mode:
     data=source.getvalue()
     key=hashlib.sha256(data).hexdigest()
     replace_existing=False
+    resume_existing=False
     identity=(key,source.name,output_language,replace_existing)
     try:
         if st.session_state.get("toc_existing_identity")!=identity:
@@ -108,10 +109,11 @@ if existing_mode:
         if "Kolonat 3–7 përmbajnë vlerësime" not in str(exc):
             st.error(str(exc))
             st.stop()
-        replace_existing=st.checkbox("Zëvendëso vlerësimet ekzistuese (kolonat 3–7).",
-                                      key="toc_existing_replace_"+key[:20])
-        if not replace_existing:
-            st.stop()
+        action=st.radio("Vlerësimet ekzistuese",
+            ["Vazhdo draftin","Zëvendëso vlerësimet ekzistuese"],horizontal=True,
+            key="toc_existing_replace_"+key[:20])
+        resume_existing=action=="Vazhdo draftin"
+        replace_existing=not resume_existing
         try:
             prepared=import_existing_toc(source.name,data,output_language,allow_replace=True)
         except ValueError as retry_error:
@@ -121,7 +123,7 @@ if existing_mode:
     # The uploaded ToC is the chosen working source. The Analyse button is
     # the explicit user action; no separate confirmation of the same file.
     analysis_ui.render_analysis(prepared,data,{},output_language,scope=analysis_scope,
-                               files=national_files,preserve_existing=True)
+                               files=national_files,preserve_existing=True,resume_existing=resume_existing,reset_existing=not resume_existing and replace_existing)
     st.stop()
 
 # The same full directive is reused across automatic translation reruns.
