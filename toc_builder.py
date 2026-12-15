@@ -71,7 +71,7 @@ def _clean_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def extract_document(filename: str, data: bytes) -> Extracted:
+def extract_document(filename: str, data: bytes, *, max_chars: int = MAX_CHARS) -> Extracted:
     """Extract text without rewriting or summarising; raise on unsafe input."""
     if not filename or not isinstance(data, bytes) or not data:
         raise ValueError("Choose a non-empty PDF or DOCX document.")
@@ -142,8 +142,8 @@ def extract_document(filename: str, data: bytes) -> Extracted:
         raise ValueError(
             "No extractable text. Scanned PDFs require OCR, not available here."
         )
-    if len(text) > MAX_CHARS:
-        raise ValueError("Document exceeds the 240,000-character limit.")
+    if len(text) > max_chars:
+        raise ValueError(f"Document exceeds the {max_chars:,}-character limit.")
     return Extracted(text=text, warnings=tuple(dict.fromkeys(warnings)))
 
 
