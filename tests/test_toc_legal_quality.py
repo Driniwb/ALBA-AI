@@ -28,7 +28,7 @@ class TocLegalQualityTests(unittest.TestCase):
             str(ROOT / "pages" / "1_ToC_Builder.py"), default_timeout=25
         ).run()
         self.assertEqual(len(app.exception), 0)
-        self.assertEqual(len(app.radio), 1)
+        self.assertEqual(len(app.radio), 2)
         self.assertEqual(app.radio[0].options, ["Shqip", "English"])
         self.assertEqual(app.radio[0].value, "Shqip")
         app.radio[0].set_value("English").run()
@@ -42,11 +42,14 @@ class TocLegalQualityTests(unittest.TestCase):
         ).run()
         self.assertEqual(len(app.exception), 0)
         self.assertEqual(len(app.get("file_uploader")), 1)
-        app.toggle(key="toc_full_mode").set_value(True).run()
+        app.radio(key="toc_work_mode").set_value("Full ToC").run()
         self.assertEqual(len(app.exception), 0)
         self.assertEqual(len(app.get("file_uploader")), 2)
-        self.assertEqual(len(app.radio), 2)
-        app.toggle(key="toc_full_mode").set_value(False).run()
+        self.assertEqual(len(app.radio), 3)
+        app.radio(key="toc_work_mode").set_value("Analyse Existing ToC").run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(len(app.get("file_uploader")), 2)
+        app.radio(key="toc_work_mode").set_value("Basic ToC").run()
         self.assertEqual(len(app.exception), 0)
         self.assertEqual(len(app.get("file_uploader")), 1)
 
@@ -58,7 +61,7 @@ class TocLegalQualityTests(unittest.TestCase):
                 str(ROOT / "pages" / "1_ToC_Builder.py"), default_timeout=25
             ).run()
             self.assertEqual(len(app.exception), 0)
-            app.toggle(key="toc_full_mode").set_value(True).run()
+            app.radio(key="toc_work_mode").set_value("Full ToC").run()
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(len(app.get("file_uploader")), 2)
 
