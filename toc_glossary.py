@@ -5,7 +5,7 @@ and context matter; no automatic replacement of normative source text.
 """
 import re
 
-GLOSSARY_REVISION=1
+GLOSSARY_REVISION=2
 # English, Albanian, context note.
 TERMS=(
 ("Directive","Direktivë / Direktiva","type of EU act"),
@@ -53,6 +53,23 @@ TERMS=(
 ("Order","Urdhër","national act type"),
 ("Decision of the Council of Ministers","Vendim i Këshillit të Ministrave","national act type"),
 ("as amended","i ndryshuar","version qualifier"),
+("access to the occupation","Aksesi në profesion","road transport"),
+("smart tachograph","Tahograf inteligjent","road transport"),
+("roadside inspection","Kontroll në rrugë","distinguish premises inspections"),
+("vehicle registration certificate","Leje qarkullimi","vehicle registration"),
+("national access point","Pika kombëtare e aksesit","ITS"),
+("real-time traffic information","Informacion mbi trafikun në kohë reale","ITS"),
+("safety authorisation","Autorizim sigurie","railway"),
+("single safety certificate","Certifikatë e vetme sigurie","railway"),
+("entity in charge of maintenance","Subjekt përgjegjës për mirëmbajtjen","railway"),
+("investigating body","Organ hetimor","safety investigation"),
+("interoperability constituent","Përbërës i ndërveprueshmërisë","railway"),
+("passengers with reduced mobility","Pasagjerë me lëvizshmëri të kufizuar","passenger rights"),
+("port facility security plan","Plan i sigurisë së objektit portual","ISPS; preserve distinction between port and facility"),
+("right of appeal","E drejta e ankimit","procedural safeguards"),
+("mutual recognition","Njohje e ndërsjellë","legal mechanism"),
+("authorisation","Autorizim","not necessarily certification"),
+("conformity assessment body","Organ i vlerësimit të konformitetit","product regulation"),
 )
 
 def glossary_prompt(source,target_language):
