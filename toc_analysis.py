@@ -477,7 +477,7 @@ def _write_cell(cell, value, *, size=9):
             run.font.size=Pt(size)
 
 def export_analysis(blank_word,units,findings,evidence,*,scope,language,
-                    display_texts=None,display_labels=None,source_languages=None,strict_validation=False):
+                    display_texts=None,display_labels=None,source_languages=None,strict_validation=False,preserve_existing=False):
     from toc_validator import require_findings, require_word_integrity
     require_findings(units,findings,evidence,language=language,strict=strict_validation)
     doc=Document(BytesIO(blank_word))
@@ -522,7 +522,11 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
     unresolved=("Kërkon verifikim juridik." if language=="sq" else "Legal verification required.")
     for i,unit in enumerate(units,3):
         row=table.rows[i]
-        _write_cell(row.cells[0],display_reference(unit.reference,language if bilingual else None))
+        if preserve_existing:
+            if row.cells[0].text!=unit.reference or row.cells[1].text!=unit.text:
+                raise ValueError("Existing ToC source cells do not match analysis units.")
+        else:
+            _write_cell(row.cells[0],display_reference(unit.reference,language if bilingual else None))
         f=findings.get(unit.reference)
         if f is None:
             # Not yet analysed is distinct from an analysed, unresolved unit.
@@ -567,7 +571,9 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
     overall=("Shkalla e përgjithshme: për vlerësim juridik" if language=="sq" else "Overall degree of approximation: subject to legal review")
     _write_cell(table.rows[0].cells[2],heading+"\n"+"\n".join(labels)+"\n\n"+legend+"\n"+overall)
     partial=len(findings)<len(units)
-    if len(doc.paragraphs)>1:
+    if preserve_existing:
+        doc.add_paragraph(("Draft i pjesshëm. " if partial else "Draft për kontroll juridik. ")+"Analiza bazohet në tabelën dhe aktet e ngarkuara; teksti autentik i BE-së dhe përkthimi nuk janë verifikuar në mënyrë të pavarur." if language=="sq" else ("Partial draft. " if partial else "Draft for legal review. ")+"Analysis based on the uploaded ToC and national acts; the authentic EU text and translation have not been independently verified.")
+    elif len(doc.paragraphs)>1:
         doc.paragraphs[1].text=(
             ("Draft i pjesshëm. " if partial else "Draft për kontroll juridik. ")+
             "Vetëm aktet e ngarkuara; versionet nuk janë verifikuar në burimet zyrtare."
@@ -575,19 +581,20 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
             ("Partial draft. " if partial else "Draft for legal review. ")+
             "Uploaded acts only; versions not verified against official databases.")
     # Compact layout with wider legal text columns and numeric references.
-    widths=(1.6,8.0,1.25,2.15,8.0,1.45,4.65)
-    for col,w in zip(table.columns,widths):
-        col.width=Cm(w)
-    for row in table.rows[1:]:
-        for cell,w in zip(row.cells,widths):
-            cell.width=Cm(w)
-            for p in cell.paragraphs:
-                p.paragraph_format.space_after=Pt(0)
-                for run in p.runs:
-                    run.font.size=Pt(9)
-    # Keep merged header widths consistent with underlying grid.
-    table.rows[0].cells[0].width=Cm(sum(widths[:2]))
-    table.rows[0].cells[2].width=Cm(sum(widths[2:]))
+    if not preserve_existing:
+        widths=(1.6,8.0,1.25,2.15,8.0,1.45,4.65)
+        for col,w in zip(table.columns,widths):
+            col.width=Cm(w)
+        for row in table.rows[1:]:
+            for cell,w in zip(row.cells,widths):
+                cell.width=Cm(w)
+                for p in cell.paragraphs:
+                    p.paragraph_format.space_after=Pt(0)
+                    for run in p.runs:
+                        run.font.size=Pt(9)
+        # Keep merged header widths consistent with underlying grid.
+        table.rows[0].cells[0].width=Cm(sum(widths[:2]))
+        table.rows[0].cells[2].width=Cm(sum(widths[2:]))
     # Full titles remain in the header, not duplicated in body cells.
     if bilingual:
         doc.add_paragraph("Përkthimet janë drafte pune; teksti burimor mbetet referenca juridike." if language=="sq" else "Translations are working drafts; the supplied source text remains the legal reference.")
@@ -598,5 +605,8 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
     out=BytesIO()
     doc.save(out)
     result=out.getvalue()
-    require_word_integrity(result,blank_word,units,expected,lambda ref:display_reference(ref,language if bilingual else None))
+    require_word_integrity(result,blank_word,units,expected,lambda ref:ref if preserve_existing else display_reference(ref,language if bilingual else None))
+    if preserve_existing:
+        from toc_existing import require_preserved_cells
+        require_preserved_cells(blank_word,result)
     return result
