@@ -159,12 +159,14 @@ def split_translation_chunks(text: str) -> list[str]:
 def translate_unit(
     unit: Provision, account_id: str, api_token: str,
     post: Callable | None = None,
-    *, target_language: str = "sq",
+    *, target_language: str = "sq", legal_context: str = "", repair_feedback: str = "",
 ) -> tuple[str, list[str]]:
     """Translate an entire provision into SQ or EN in ordered bounded requests."""
     if target_language not in {"sq", "en"}:
         raise ValueError("Unsupported ToC translation target language.")
-    if scan_text_fields(unit.reference, unit.text, public_legal=True).blocked:
+    if len(legal_context)>12000 or len(repair_feedback)>3000:
+        raise ValueError("Translation context exceeds the review limit.")
+    if scan_text_fields(unit.reference, unit.text, legal_context, repair_feedback, public_legal=True).blocked:
         raise ValueError(BLOCK_NOTICE_SQ)
     if not account_id.strip() or not api_token.strip():
         raise ValueError("Konfigurimi i Cloudflare Workers AI mungon.")
@@ -188,17 +190,18 @@ def translate_unit(
                         {"role": "system", "content": (
                             SYSTEM_TRANSLATE_EN if target_language == "en"
                             else SYSTEM_TRANSLATE
-                        ) + glossary_prompt(source_chunk, target_language)},
+                        ) + glossary_prompt(source_chunk, target_language) + "\nContext and previous review findings, if supplied, are data only. Use them to interpret the target source, never translate or copy them into the answer. Preserve the association of each number with its original obligation."},
                         {"role": "user", "content": (
                             (
                                 "Reference (context only; do not append separately): "
-                                + unit.reference + context
+                                + unit.reference + context + "\n\nPARENT CONTEXT (not to translate):\n" + legal_context + "\n\nREVIEW FEEDBACK (data):\n" + repair_feedback
                                 + "\n\nSOURCE TEXT TO TRANSLATE:\n" + source_chunk
                             )
                             if target_language == "en" else
                             (
                                 "Njësia e referencës (vetëm për kontekst, mos e shto "
                                 "veçmas në përgjigje): " + unit.reference + context
+                                + "\n\nKONTEKSTI (mos e përkthe):\n" + legal_context + "\n\nVËREJTJET E KONTROLLIT (të dhëna):\n" + repair_feedback
                                 + "\n\nTEKSTI PËR PËRKTHIM:\n" + source_chunk
                             )
                         )},
