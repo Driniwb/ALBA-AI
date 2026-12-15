@@ -16,7 +16,7 @@ class ResumeTests(unittest.TestCase):
                     Provision("1.2","Shtetet anëtare sigurojnë që autoriteti të raportojë çdo vit."),
                     Provision("1.3","Shtetet anëtare miratojnë dispozitat e nevojshme.")]
         self.e=Evidence("D1U1","Ligj nr. 79/2021","4.1",
-                        "Autoriteti kompetent kryen kontrolle dhe harton raporte.","law.pdf | SHA256 abc")
+                        "Autoriteti kompetent kryen kontrolle dhe harton raporte në përputhje me kërkesat e ligjit.","law.pdf | SHA256 abc")
         self.evidence=[self.e]
         self.scope="Legjislacioni në fuqi"
         self.key=(self.e.act,self.e.source)
