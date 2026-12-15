@@ -6,12 +6,12 @@ separate introductory row. No source character may be silently omitted.
 from __future__ import annotations
 
 import re
-from toc_builder import Provision, split_provisions
+from toc_builder import Provision, split_provisions, TRANSITIONAL_HEADING
 
 # Standalone paragraph/letter numbering at the start of a line. Never match
 # decimals or technical references such as 1.8.7.
 PARAGRAPH = re.compile(
-    r"^\s*(?:(\d{1,3})\.(?!\d)|\((\d{1,3})\))(?=\s|$)"
+    r"^\s*(?:(\d{1,3}(?:/\d{1,3})?)\.(?!\d)|\((\d{1,3}(?:/\d{1,3})?)\))(?=\s|$)"
 )
 # A dash list has no official point number. Bracketed ordinals identify
 # its source order for the ToC, without pretending they appear in the act.
@@ -51,12 +51,13 @@ def split_toc_units(text: str, *, max_units: int = 750) -> list[Provision]:
     for article in articles:
         match = ARTICLE_NUM.match(article.reference)
         annex = ANNEX_NUM.match(article.reference)
-        if not match and not annex:
+        transitional=TRANSITIONAL_HEADING.fullmatch(article.reference)
+        if not match and not annex and not transitional:
             result.append(article)
             continue
 
         base = match.group(1) if match else article.reference
-        albanian=bool(re.match(r"(?i)^(?:Neni|ANEKSI|ANEKS|SHTOJCA)\s",article.reference))
+        albanian=bool(transitional) or bool(re.match(r"(?i)^(?:Neni|ANEKSI|ANEKS|SHTOJCA)\s",article.reference))
         lines = article.text.split("\n")
         markers: list[tuple[int, str]] = []
         active_paragraph: str | None = None
