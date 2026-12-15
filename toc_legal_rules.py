@@ -95,7 +95,7 @@ def parse_requirements(payload,source,*,allow_source_id=False):
         result.append(Requirement(f"R{i}",anchor,kind,desc))
     return tuple(result)
 
-def parse_assessments(payload,requirements,candidates,*,allow_gap,language="sq"):
+def parse_assessments(payload,requirements,candidates,*,allow_gap,language="sq",allow_source_ids=False):
     if not isinstance(payload,dict) or set(payload)!={"assessments","complete","issue"}:
         _fail("Invalid legal assessment schema")
     rows=payload["assessments"]
@@ -128,12 +128,18 @@ def parse_assessments(payload,requirements,candidates,*,allow_gap,language="sq")
             _fail("Invalid evidence list")
         citations=[];seen=set()
         for hit in hits:
-            if not isinstance(hit,dict) or set(hit)!={"id","quote"}:
+            if not isinstance(hit,dict) or (set(hit)!={"id","quote"} and not
+                    (allow_source_ids and set(hit)=={"id"})):
                 _fail("Invalid evidence fields")
             eid=_string(hit["id"],80)
             if eid not in by_id or eid in seen:
                 _fail("Unknown or duplicate evidence ID")
-            quote=_quote(hit["quote"],by_id[eid].text)
+            # Production maps whole immutable national provision units. The
+            # source ID is resolved locally, never by retyping national law.
+            # Legacy literal quotations still must pass exact validation.
+            quote=_quote(hit["quote"],by_id[eid].text) if "quote" in hit else by_id[eid].text
+            if not quote.strip():
+                _fail("Empty national evidence")
             citations.append((eid,quote));seen.add(eid)
         if outcome in {"covered","partial"} and not citations:
             _fail("Positive coverage requires national source evidence")
