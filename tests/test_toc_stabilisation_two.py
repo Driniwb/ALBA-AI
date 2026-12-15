@@ -20,7 +20,7 @@ class StabilisationTwoTests(unittest.TestCase):
         self.assertFalse(extra_issues("Inspect every 2 years; renew every 5 years.",
                                      "Kontrollo çdo 2 vjet; rinovo çdo 5 vjet."))
     def test_annex_labels_preserve_nested_numbering(self):
-        self.assertEqual(localised_reference("SHTOJCA II.3.1","en"),"ANNEX II.3.1")
+        self.assertEqual(localised_reference("SHTOJCA II.3.1","en"),"Annex II.3.1")
         self.assertEqual(localised_reference("ANNEX II / Article 3.1","sq"),"ANEKSI II / Neni 3.1")
     def test_national_translation_receives_parent_context(self):
         e=[Evidence("D1U1","Ligj A","1.1","Autoriteti siguron që:","a.pdf"),
