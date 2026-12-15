@@ -482,7 +482,12 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
     require_findings(units,findings,evidence,language=language,strict=strict_validation)
     doc=Document(BytesIO(blank_word))
     table=doc.tables[0]
-    if len(table.columns)!=7 or len(table.rows)!=len(units)+3:
+    if preserve_existing:
+        from toc_existing import operative_row_indices
+        row_indices=operative_row_indices(table)
+    else:
+        row_indices=list(range(3,len(table.rows)))
+    if len(table.columns)!=7 or len(row_indices)!=len(units):
         raise ValueError("Unexpected ToC structure.")
     by_id={e.id:e for e in evidence}
     # Use short labels once per distinct act in each row, and full titles once
@@ -520,7 +525,7 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
 
     expected=[]
     unresolved=("Kërkon verifikim juridik." if language=="sq" else "Legal verification required.")
-    for i,unit in enumerate(units,3):
+    for i,unit in zip(row_indices,units):
         row=table.rows[i]
         if preserve_existing:
             if row.cells[0].text!=unit.reference or row.cells[1].text!=unit.text:
@@ -605,7 +610,7 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
     out=BytesIO()
     doc.save(out)
     result=out.getvalue()
-    require_word_integrity(result,blank_word,units,expected,lambda ref:ref if preserve_existing else display_reference(ref,language if bilingual else None))
+    require_word_integrity(result,blank_word,units,expected,lambda ref:ref if preserve_existing else display_reference(ref,language if bilingual else None),row_indices=row_indices)
     if preserve_existing:
         from toc_existing import require_preserved_cells
         require_preserved_cells(blank_word,result)
