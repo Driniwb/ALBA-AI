@@ -494,7 +494,7 @@ def _write_cell(cell, value, *, size=9):
             run.font.size=Pt(size)
 
 def export_analysis(blank_word,units,findings,evidence,*,scope,language,
-                    display_texts=None,display_labels=None,source_languages=None,strict_validation=False,preserve_existing=False):
+                    display_texts=None,display_labels=None,source_languages=None,strict_validation=False,preserve_existing=False,targeted_analysis=False):
     from toc_validator import require_findings, require_word_integrity
     require_findings(units,findings,evidence,language=language,strict=strict_validation)
     doc=Document(BytesIO(blank_word))
@@ -620,6 +620,8 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
     # Full titles remain in the header, not duplicated in body cells.
     if bilingual:
         doc.add_paragraph("Përkthimet janë drafte pune; teksti burimor mbetet referenca juridike." if language=="sq" else "Translations are working drafts; the supplied source text remains the legal reference.")
+    if targeted_analysis:
+        doc.add_paragraph("Analizë e orientuar: klasifikimet mbështeten në evidencën e përzgjedhur; mungesa e evidencës nuk provon boshllëk juridik. Kërkohet kontroll i ekspertit." if language=="sq" else "Targeted analysis: classifications rely on selected evidence; missing evidence does not establish a legal gap. Expert review is required.")
     doc.add_paragraph("Burimet" if language=="sq" else "Sources")
     doc.add_paragraph(scope if language=="sq" else scope_en.get(scope,scope))
     for act,source in catalogue:
