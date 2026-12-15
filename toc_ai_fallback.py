@@ -1,0 +1,179 @@
+"""Bounded Cloudflare -> Gemini text fallback for public legal content.
+
+Only the known text-generation endpoint may fail over. Embeddings retain
+their original backend/dimension. No secrets or raw remote errors are logged.
+The existing legal validators still process every returned model response.
+"""
+from dataclasses import dataclass
+from datetime import datetime,timezone,timedelta
+from threading import Lock,local
+from time import time
+import re
+import requests
+
+from privacy_guard import scan_text_fields
+
+GEMINI_MODEL="gemini-3.5-flash-lite"
+CF_TEXT_URL=re.compile(r"https://api\.cloudflare\.com/client/v4/accounts/[^/]+/ai/run/@cf/google/gemma-4-26b-a4b-it")
+GEMINI_ROOT="https://generativelanguage.googleapis.com/v1beta/models"
+TEMPORARY={408,429,500,502,503,504}
+
+class ProviderUnavailable(ValueError):
+    """Safe user-facing service error, no provider payload or key."""
+    def __init__(self,provider,code):
+        self.provider=provider
+        self.code=code
+        super().__init__(provider+" service unavailable ("+code+").")
+
+@dataclass(frozen=True)
+class ModelResponse:
+    status_code: int
+    payload: dict
+    def json(self):
+        return self.payload
+
+def cf_error_code(response):
+    try:
+        errors=response.json().get("errors",[])
+        for error in errors:
+            if isinstance(error,dict) and str(error.get("code","")) in {"3036","3040"}:
+                return str(error["code"])
+    except (ValueError,TypeError,AttributeError):
+        pass
+    return "HTTP_"+str(response.status_code)
+
+def next_utc_day(now):
+    t=datetime.fromtimestamp(now,tz=timezone.utc)
+    return (t.replace(hour=0,minute=0,second=0,microsecond=0)+timedelta(days=1)).timestamp()
+
+def gemini_payload(payload):
+    if not isinstance(payload,dict) or payload.get("stream") is not False:
+        raise ValueError("Unsupported text-generation request.")
+    messages=payload.get("messages")
+    if not isinstance(messages,list) or not messages:
+        raise ValueError("Missing text-generation messages.")
+    system=[];contents=[]
+    for message in messages:
+        role=message.get("role");value=message.get("content")
+        if not isinstance(value,str) or role not in {"system","user","assistant"}:
+            raise ValueError("Unsupported text-generation message.")
+        if role=="system":
+            system.append(value)
+        else:
+            contents.append({"role":"model" if role=="assistant" else "user","parts":[{"text":value}]})
+    if not contents:
+        raise ValueError("Missing user content.")
+    cap=payload.get("max_tokens",1200)
+    if type(cap) is not int or not 1<=cap<=8192:
+        raise ValueError("Unsupported generation limit.")
+    result={"contents":contents,"generationConfig":{"maxOutputTokens":cap}}
+    if system:
+        result["systemInstruction"]={"parts":[{"text":"\n\n".join(system)}]}
+    return result
+
+def gemini_text(data):
+    if not isinstance(data,dict):
+        raise ProviderUnavailable("Gemini","INVALID_RESPONSE")
+    candidates=data.get("candidates")
+    if not isinstance(candidates,list) or not candidates or not isinstance(candidates[0],dict):
+        raise ProviderUnavailable("Gemini","NO_COMPLETION")
+    candidate=candidates[0]
+    # Never accept a truncated, blocked, or otherwise incomplete completion.
+    if candidate.get("finishReason")!="STOP":
+        raise ProviderUnavailable("Gemini","INCOMPLETE_COMPLETION")
+    content=candidate.get("content")
+    parts=content.get("parts",[]) if isinstance(content,dict) else []
+    if not isinstance(parts,list):
+        raise ProviderUnavailable("Gemini","INVALID_RESPONSE")
+    text="".join(p["text"] for p in parts if isinstance(p,dict)
+                 and p.get("thought") is not True and isinstance(p.get("text"),str))
+    if not text.strip():
+        raise ProviderUnavailable("Gemini","NO_COMPLETION")
+    return text
+
+class TextFallback:
+    def __init__(self,gemini_key="",*,model=GEMINI_MODEL,post=None,clock=time):
+        if not re.fullmatch(r"gemini-[a-z0-9][a-z0-9.-]{0,79}",model):
+            raise ValueError("Invalid Gemini model configuration.")
+        self._gemini_key=gemini_key.strip()
+        self.model=model
+        self._post=post or requests.post
+        self._clock=clock
+        self._lock=Lock()
+        self._local=local()
+        self._until=0.0
+        self._reason=""
+        self._counts={"Cloudflare":0,"Gemini":0}
+    def provider_used(self):
+        return getattr(self._local,"provider","")
+    def snapshot(self):
+        with self._lock:
+            return {"provider_requests":dict(self._counts),"cloudflare_error":self._reason,
+                    "cloudflare_paused":self._clock()<self._until}
+    def _request(self,provider,url,**kwargs):
+        with self._lock:
+            self._counts[provider]+=1
+        self._local.provider=provider
+        return self._post(url,**kwargs)
+    def _pause(self,reason):
+        now=self._clock()
+        until=next_utc_day(now) if reason=="3036" else now+60
+        with self._lock:
+            self._until=max(self._until,until)
+            self._reason=reason
+    def _gemini(self,payload,timeout):
+        # Screen the original prompts again before transmitting to the
+        # second provider. Never forward Cloudflare headers or credentials.
+        data=gemini_payload(payload)
+        import json
+        if scan_text_fields(json.dumps(data,ensure_ascii=False),public_legal=True).blocked:
+            raise ValueError("Public legal content screening failed.")
+        try:
+            response=self._request("Gemini",f"{GEMINI_ROOT}/{self.model}:generateContent",
+                headers={"x-goog-api-key":self._gemini_key,"Content-Type":"application/json"},
+                json=data,timeout=timeout)
+        except requests.exceptions.RequestException:
+            raise ProviderUnavailable("Gemini","NETWORK") from None
+        if response.status_code!=200:
+            raise ProviderUnavailable("Gemini","HTTP_"+str(response.status_code))
+        try:
+            text=gemini_text(response.json())
+        except (ValueError,TypeError) as exc:
+            if isinstance(exc,ProviderUnavailable): raise
+            raise ProviderUnavailable("Gemini","INVALID_RESPONSE") from None
+        return ModelResponse(200,{"success":True,"result":{"response":text}})
+    def __call__(self,url,**kwargs):
+        # Never redirect embeddings, authentication failures, content
+        # refusals, or arbitrary requests to a different provider.
+        if not CF_TEXT_URL.fullmatch(url):
+            return self._request("Cloudflare",url,**kwargs)
+        with self._lock:
+            paused=self._clock()<self._until
+            reason=self._reason
+        if not paused:
+            try:
+                response=self._request("Cloudflare",url,**kwargs)
+            except (requests.exceptions.Timeout,requests.exceptions.ConnectionError):
+                reason="NETWORK"
+                self._pause(reason)
+            except requests.exceptions.RequestException:
+                raise ProviderUnavailable("Cloudflare","NETWORK") from None
+            else:
+                if response.status_code not in TEMPORARY:
+                    return response
+                reason=cf_error_code(response)
+                self._pause(reason)
+        if not self._gemini_key:
+            raise ProviderUnavailable("Cloudflare",reason or "UNAVAILABLE")
+        return self._gemini(kwargs.get("json"),kwargs.get("timeout",90))
+
+def service_message(error,language="sq"):
+    if not isinstance(error,ProviderUnavailable):
+        return None
+    if language=="en":
+        return f"{error.provider}: {error.code}. Completed work remains in this session."
+    if error.provider=="Cloudflare" and error.code=="3036":
+        return "Cloudflare: kuota ditore është konsumuar (3036). Puna e përfunduar ruhet në këtë sesion."
+    if error.provider=="Cloudflare" and error.code=="3040":
+        return "Cloudflare: kapaciteti është përkohësisht i zënë (3040). Puna e përfunduar ruhet në këtë sesion."
+    return f"{error.provider}: {error.code}. Puna e përfunduar ruhet në këtë sesion."
