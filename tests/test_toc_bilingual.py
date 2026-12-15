@@ -39,6 +39,28 @@ class BilingualTests(unittest.TestCase):
             translate_reviewed(unit,"account","token",post=post)
         self.assertEqual(post.call_count,4)
 
+    def test_review_failure_exposes_reference_and_resumable_feedback(self):
+        unit=Provision("Act title","General provisions")
+        reject='{"accepted":false,"issues":["Correct the heading terminology."]}'
+        post=Mock(side_effect=[self.response("Rregullat e përgjithshme"),self.response(reject),
+                               self.response("Rregullat e përgjithshme"),self.response(reject)])
+        with self.assertRaises(TocQualityError) as ctx:
+            translate_reviewed(unit,"a","t",post=post)
+        error=ctx.exception
+        self.assertIn("Titulli i aktit",str(error))
+        self.assertEqual(error.repair_feedback,"Correct the heading terminology.")
+        self.assertIn("Rregullat e përgjithshme",error.resume_feedback)
+        self.assertIn("Rregullat e përgjithshme",post.call_args_list[2].kwargs["json"]["messages"][1]["content"])
+        resume=Mock(side_effect=[self.response("Dispozitat e përgjithshme"),self.response('{"accepted":true,"issues":[]}')])
+        text,_=translate_reviewed(unit,"a","t",post=resume,initial_feedback=error.resume_feedback)
+        self.assertEqual(text,"Dispozitat e përgjithshme")
+        self.assertIn("Correct the heading terminology.",resume.call_args_list[0].kwargs["json"]["messages"][1]["content"])
+
+    def test_nested_legal_reference_visible_on_quality_error(self):
+        error=TocQualityError(["Known structural error."],reference="ANNEX II / Article 3.1 [s2]")
+        self.assertIn("ANNEX II / Article 3.1 [s2]",str(error))
+        self.assertNotIn("arbitrary source sentence",str(TocQualityError(["Error"],reference="arbitrary source sentence")))
+
     def test_list_order_technical_symbols_and_acronyms(self):
         self.assertTrue(extra_issues("a) ADR\nb) RID","b) ADR\na) RID"))
         self.assertTrue(extra_issues("ADR\tRID","ADR RID"))
