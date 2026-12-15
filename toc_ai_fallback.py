@@ -221,10 +221,20 @@ class TextFallback:
             return self._request("Gemini",f"{GEMINI_ROOT}/{self.model}:generateContent",
                 headers={"x-goog-api-key":self._gemini_key,"Content-Type":"application/json"},
                 json=data,timeout=timeout,allow_redirects=False)
-        try:
-            response=self._pacer.request(send) if self._pacer is not None else send()
-        except requests.exceptions.RequestException:
-            raise ProviderUnavailable("Gemini","NETWORK") from None
+        # A temporary service outage is not a legal-analysis failure.
+        # Retry once, through the same rate limiter; never retry quota or
+        # permanent errors here, and never accept incomplete completions.
+        for attempt in range(2):
+            try:
+                response=self._pacer.request(send) if self._pacer is not None else send()
+            except (requests.exceptions.Timeout,requests.exceptions.ConnectionError):
+                if attempt==0 and self._pacer is not None:
+                    continue
+                raise ProviderUnavailable("Gemini","NETWORK") from None
+            except requests.exceptions.RequestException:
+                raise ProviderUnavailable("Gemini","NETWORK") from None
+            if response.status_code not in {500,502,503,504} or attempt or self._pacer is None:
+                break
         if response.status_code==429:
             code,until=gemini_rate_limit(response,self._clock())
             with self._lock:
@@ -292,7 +302,7 @@ def session_transport(state,secrets):
     key=secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
     model=secret("GEMINI_MODEL") or GEMINI_MODEL
     # A digest only, never expose credentials or store them in diagnostics.
-    identity=hashlib.sha256(("v3\0"+model+"\0"+key+"\0"+secret("CLOUDFLARE_ACCOUNT_ID")+"\0"+
+    identity=hashlib.sha256(("v4\0"+model+"\0"+key+"\0"+secret("CLOUDFLARE_ACCOUNT_ID")+"\0"+
                              secret("CLOUDFLARE_API_TOKEN")).encode()).hexdigest()
     if state.get("toc_ai_transport_identity")!=identity or "toc_ai_transport" not in state:
         state["toc_ai_transport"]=TextFallback(key,model=model,pacer=shared_gemini_pacer(key,model) if key else None)
