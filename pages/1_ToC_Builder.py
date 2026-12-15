@@ -16,6 +16,8 @@ from toc_workflow import prepare_toc, export_word, TocImportError
 from toc_instruments import identify_pdf_instruments, extract_pdf_instrument
 from privacy_guard import screen_upload
 from toc_bilingual import translate_reviewed, TRANSLATION_REVISION
+from toc_context import LegalTree
+from toc_builder import Provision
 from toc_quality import TocQualityError
 from privacy_guard import BLOCK_NOTICE, scan_text_fields
 from ui_copy import friendly_error
@@ -195,10 +197,20 @@ for note in prepared.warnings:
     )):
         st.warning(note)
 
+def cached_word(prepared, translations=None, display_title=None):
+    # Session-local cache; exact content, language and revision bind the bytes.
+    key=(prepared_cache_id,TRANSLATION_REVISION,output_language,display_title,
+         tuple(sorted((translations or {}).items())))
+    if st.session_state.get("toc_blank_word_key")!=key:
+        word=export_word(prepared,translations,output_language=output_language,display_title=display_title)
+        st.session_state["toc_blank_word_key"]=key
+        st.session_state["toc_blank_word_bytes"]=word
+    return st.session_state["toc_blank_word_bytes"]
+
 if prepared.language == output_language:
     # Direct copy in the requested output language: no AI needed.
     try:
-        document = export_word(prepared, output_language=output_language)
+        document = cached_word(prepared)
     except (ValueError, AssertionError) as exc:
         st.error(friendly_error(exc, context="toc"))
         st.stop()
@@ -239,12 +251,14 @@ if st.session_state.get("toc_single_source_id") != selected_translation:
     st.session_state["toc_single_running"] = False
     st.session_state["toc_single_error"] = None
     st.session_state["toc_single_checks"] = {}
+    st.session_state.pop("toc_eu_display_title",None)
+    st.session_state["toc_translation_tree"]=LegalTree(prepared.units)
 
 translations = st.session_state["toc_single_translations"]
 pending = [unit for unit in prepared.units if not translations.get(unit.reference, "").strip()]
 done = len(prepared.units) - len(pending)
 
-if pending:
+if pending or not st.session_state.get("toc_eu_display_title"):
     st.progress(
         done / len(prepared.units),
         text=f"Përkthyer {done} nga {len(prepared.units)} njësi në {output_choice}",
@@ -262,16 +276,23 @@ if pending:
         # One click starts the whole conversion. Short batches permit UI
         # updates and retaining successfully translated units across reruns.
         with st.spinner(f"Po përkthehet direktiva në {output_choice}…"):
-            for unit in pending[:3]:
+            # The title is a separate reviewed translation, not a legal unit.
+            title_pending=not st.session_state.get("toc_eu_display_title")
+            title_unit=Provision("Act title",prepared.title)
+            for unit in ([title_unit] if title_pending else [])+pending[:(2 if title_pending else 3)]:
                 try:
+                    legal_context="" if unit is title_unit else "\n\n".join(p.reference+"\n"+p.text for p in st.session_state["toc_translation_tree"].ancestors(unit))
                     result, checks = translate_reviewed(
                         unit, account_id=account_id, api_token=api_token,
-                        target_language=output_language,
+                        target_language=output_language,legal_context=legal_context,
                     )
                     if scan_text_fields(result, public_legal=True).blocked:
                         raise ValueError(BLOCK_NOTICE)
-                    translations[unit.reference] = result
-                    st.session_state["toc_single_checks"][unit.reference] = checks
+                    if unit is title_unit:
+                        st.session_state["toc_eu_display_title"]=result
+                    else:
+                        translations[unit.reference] = result
+                        st.session_state["toc_single_checks"][unit.reference] = checks
                 except (ValueError, AssertionError) as exc:
                     st.session_state["toc_single_error"] = (
                         str(exc) if isinstance(exc, TocQualityError) else
@@ -291,9 +312,7 @@ if pending:
     st.stop()
 
 try:
-    result = export_word(
-        prepared, translations, output_language=output_language
-    )
+    result = cached_word(prepared,translations,st.session_state["toc_eu_display_title"])
 except TocQualityError as exc:
     st.error(str(exc))
     st.caption("Eksporti Word u bllokua për të shmangur një draft me gabime të identifikueshme.")
