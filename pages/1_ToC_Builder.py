@@ -22,7 +22,7 @@ from toc_ai_fallback import session_transport, service_message, provider_caption
 from toc_builder import Provision
 from toc_quality import TocQualityError
 from privacy_guard import BLOCK_NOTICE, scan_text_fields
-from ui_copy import friendly_error
+from ui_copy import friendly_error, toc_stage_error
 from ui_theme import apply_theme
 
 st.set_page_config(page_title="ALBA | ToC Builder", page_icon="📄", layout="wide")
@@ -170,7 +170,7 @@ if st.session_state.get("toc_prepared_source") != prepared_cache_id:
         st.error(str(exc))
         st.stop()
     except (ValueError, AssertionError) as exc:
-        st.error(friendly_error(exc, context="toc"))
+        st.error(toc_stage_error(exc,"import"))
         st.stop()
     st.session_state["toc_prepared_source"] = prepared_cache_id
     st.session_state["toc_prepared_data"] = prepared_source
@@ -308,10 +308,7 @@ if pending or not st.session_state.get("toc_eu_display_title"):
                         feedback=getattr(exc,"resume_feedback","")
                         if feedback:
                             st.session_state.setdefault("toc_single_repair",{})[unit.reference]=feedback
-                    st.session_state["toc_single_error"] = (
-                        (str(exc)+("\nVërejtja e kontrollit automatik (për verifikim): "+getattr(exc,"repair_feedback","") if getattr(exc,"repair_feedback","") else "")) if isinstance(exc, TocQualityError) else
-                        service_message(exc) or friendly_error(exc, context="toc")
-                    )
+                    st.session_state["toc_single_error"] = toc_stage_error(exc,"translation",unit.reference)
                     st.session_state["toc_single_running"] = False
                     break
         st.session_state["toc_single_translations"] = translations
