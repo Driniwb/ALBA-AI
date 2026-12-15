@@ -4,16 +4,18 @@ import re
 import streamlit as st
 import importlib
 import toc_analysis
-if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 11:
+if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 12:
     toc_analysis = importlib.reload(toc_analysis)
 from toc_analysis import national_evidence, analyse_unit_structured, export_analysis, act_identity
 from toc_bilingual import evidence_languages, translate_selected, translate_labels
 from toc_retrieval import LegalIndex
 from toc_context import LegalTree
+from toc_progressive import PreparedCorpus
+from toc_performance import run_batch, BATCH_ROWS
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 13
+UI_REVISION = 14
 
 def render_analysis_inputs():
     """Show national uploads before any EU import or translation can stop the page."""
@@ -115,7 +117,8 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         st.session_state["toc_legal_error"]=False
         st.session_state["toc_legal_authorized"]=False
         for field in ("toc_legal_evidence","toc_legal_descriptors","toc_legal_metadata","toc_retrieval_index",
-                      "toc_national_display","toc_national_labels","toc_national_languages","toc_pending_finding"):
+                      "toc_national_display","toc_national_labels","toc_national_languages","toc_pending_finding",
+                      "toc_prepared_corpus","toc_eu_tree","toc_row_checkpoints","toc_assessed_rows"):
             st.session_state.pop(field,None)
     if not st.session_state.get("toc_legal_authorized"):
         st.caption("By selecting Create ToC, you authorise analysis and, where needed, translation of these public legal texts by Cloudflare Workers AI."
@@ -229,23 +232,54 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                         prepared.units,account=account,token=token)
                 st.session_state["toc_retrieval_index"]=index
             index=st.session_state["toc_retrieval_index"]
-            u=pending[0]
-            context,context_complete=LegalTree(prepared.units).context(u)
-            # Save the assessed row before translation so a retry does not
-            # repeat the legal analysis. Publish only fully translated rows.
-            pending_finding=st.session_state.get("toc_pending_finding")
-            if not pending_finding or pending_finding[0]!=u.reference:
-                finding=analyse_unit_structured(u,(translations or {}).get(u.reference,""),
+            if "toc_prepared_corpus" not in st.session_state:
+                st.session_state["toc_prepared_corpus"]=PreparedCorpus(evidence)
+                st.session_state["toc_eu_tree"]=LegalTree(prepared.units)
+            corpus=st.session_state["toc_prepared_corpus"]
+            tree=st.session_state["toc_eu_tree"]
+            checkpoints=st.session_state.setdefault("toc_row_checkpoints",{})
+            assessed=st.session_state.setdefault("toc_assessed_rows",{})
+            batch=pending[:BATCH_ROWS]
+            jobs=[]
+            for u in batch:
+                if u.reference not in assessed:
+                    context,context_complete=tree.context(u)
+                    cache=checkpoints.setdefault(u.reference,{})
+                    jobs.append((u.reference,(u,context,context_complete,cache,
+                                              (translations or {}).get(u.reference,""))))
+            # Workers only receive plain immutable inputs and their own
+            # checkpoint dictionary. Streamlit state remains on the main thread.
+            def analyse_job(job):
+                u,context,context_complete,cache,translated=job
+                return analyse_unit_structured(u,translated,
                     evidence,account=account,token=token,scope=scope,
                     corpus_confirmed=confirmed,language=output_language,eu_context=context,
-                    retrieval_index=index,eu_act=prepared.title,context_complete=context_complete)
-                st.session_state["toc_pending_finding"]=(u.reference,finding)
-            else:
-                finding=pending_finding[1]
-            translate_selected(evidence,finding.ids,display_cache,languages,
-                target=output_language,account=account,token=token)
-            findings[u.reference]=finding
-            st.session_state.pop("toc_pending_finding",None)
+                    retrieval_index=index,eu_act=prepared.title,context_complete=context_complete,
+                    prepared_corpus=corpus,stage_cache=cache)
+            failed=False
+            for result in run_batch(jobs,analyse_job):
+                if result.error is not None:
+                    failed=True
+                else:
+                    assessed[result.key]=result.value
+                    checkpoints.pop(result.key,None)
+            # Translate on the main thread to share the evidence cache safely.
+            # Preserve all successful assessments, even if another row failed.
+            for u in batch:
+                if u.reference not in assessed:
+                    continue
+                finding=assessed[u.reference]
+                try:
+                    translate_selected(evidence,finding.ids,display_cache,languages,
+                        target=output_language,account=account,token=token)
+                except Exception:
+                    failed=True
+                    continue
+                findings[u.reference]=finding
+                assessed.pop(u.reference,None)
+            if failed:
+                st.session_state["toc_legal_running"]=False
+                st.session_state["toc_legal_error"]=True
         except Exception:
             # Do not expose document text, credentials or remote errors.
             st.session_state["toc_legal_running"]=False
