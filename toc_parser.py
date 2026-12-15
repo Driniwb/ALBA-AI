@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from io import BytesIO
 import re
-from toc_builder import Provision, ARTICLE_HEADING, ANNEX_HEADING
+from toc_builder import Provision, ARTICLE_HEADING, ANNEX_HEADING, TRANSITIONAL_HEADING
 from toc_units import split_toc_units, PARAGRAPH, LETTER, ROMAN, DASH_ITEM, _AL_LETTER
 
 PARSER_REVISION=1
@@ -176,7 +176,7 @@ def _refine(unit,start,layout):
             continue
         before=text[:pos].rstrip()
         if (_marker(line) or _STRUCTURAL.match(line.strip()) or
-            ARTICLE_HEADING.fullmatch(line.strip()) or ANNEX_HEADING.fullmatch(line.strip())):
+            ARTICLE_HEADING.fullmatch(line.strip()) or ANNEX_HEADING.fullmatch(line.strip()) or TRANSITIONAL_HEADING.fullmatch(line.strip())):
             continue
         if before and _TERMINAL.search(before) and _MODAL.search(line) and re.match(r"^[ \t]*[A-ZËÇ]",line):
             paragraph_number+=1
