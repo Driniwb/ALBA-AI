@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 14
+ANALYSIS_REVISION = 15
 
 @dataclass(frozen=True)
 class Evidence:
@@ -342,14 +342,20 @@ If complete=false, give a concrete issue. No claims of Commission approval."""
 def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                             corpus_confirmed=False,language="sq",post=None,
                             eu_context="",retrieval_index=None,eu_act="",context_complete=True,
-                            prepared_corpus=None,stage_cache=None,audit=None):
+                            prepared_corpus=None,stage_cache=None,audit=None,article_map=None,exhaustive=True):
     from toc_legal_rules import (
         DecisionValidationError,parse_requirements,parse_assessments,reconcile,
     )
     from dataclasses import asdict
     from toc_progressive import progressive_candidates, PreparedCorpus
     from toc_performance import validated_stage
-    selected,complete=candidates_for(unit,translated_text,evidence,retrieval_index)
+    if article_map is not None:
+        if article_map.evidence!=tuple(evidence):
+            raise ValueError("Article map source mismatch.")
+        selected,complete=article_map.candidates(unit)
+        selected=list(selected)
+    else:
+        selected,complete=candidates_for(unit,translated_text,evidence,retrieval_index)
 
     def unresolved(sq,en):
         if audit is not None:
@@ -399,10 +405,18 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
         requirements=checked_call(EXTRACTION_RULES,base,lambda p:parse_requirements(p,unit.text))
         req_rows=[asdict(req) for req in requirements]
         if audit is not None: audit["requirements"]=req_rows
-        selected,screen_complete,limit=progressive_candidates(selected,evidence,base,req_rows,call,prepared=corpus,checked_call=checked_call,audit=audit)
+        if exhaustive:
+            selected,screen_complete,limit=progressive_candidates(selected,evidence,base,req_rows,call,prepared=corpus,checked_call=checked_call,audit=audit)
+        else:
+            # Targeted retrieval cannot establish absence of coverage.
+            screen_complete=len(selected)==len(evidence)
+            limit="" if screen_complete else "targeted_search"
+            if audit is not None:
+                audit.update(initial_candidate_ids=[e.id for e in selected],screening_batches=[],
+                             search_mode="targeted")
         if audit is not None:
             audit.update(screen_complete=screen_complete,screen_limit=limit,candidate_ids=[e.id for e in selected],uploaded_count=len(evidence))
-        if not screen_complete:
+        if not screen_complete and exhaustive:
             return unresolved("Shqyrtimi i kuadrit kombëtar nuk mund të përfundojë brenda kufijve të analizës.",
                               "Screening the uploaded national framework could not be completed within analysis limits.")
         allow_gap=screen_complete and corpus_confirmed
@@ -411,7 +425,8 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                  "all_uploaded_units_screened":screen_complete,
                  "user_confirms_relevant_corpus":corpus_confirmed,
                  "candidates":[corpus.rows[e.id] for e in selected]}
-        first,fc,fi=checked_call(ASSESSMENT_RULES,context,lambda p:parse_assessments(p,requirements,
+        rules=ASSESSMENT_RULES if screen_complete else ASSESSMENT_RULES+"\nThis is targeted evidence mapping, not a full-corpus negative search. Assess supported positive coverage; if a requirement is missing or conflicts might change it, use unresolved, not absent or partial. Cite precise evidence even for unresolved requirements."
+        first,fc,fi=checked_call(rules,context,lambda p:parse_assessments(p,requirements,
                                       selected,allow_gap=allow_gap,language=language))
         if audit is not None:
             audit["initial"]={"assessments":[asdict(a) for a in first],"complete":fc,"issue":fi}
@@ -420,7 +435,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
         # It must not silently replace disputed findings with a positive status.
         review_context={**context,"initial_assessment_to_challenge":{
             "assessments":[asdict(a) for a in first],"complete":fc,"issue":fi}}
-        second,sc,si=checked_call(ASSESSMENT_RULES+
+        second,sc,si=checked_call(rules+
             "\nAct as a critical reviewer. Reassess independently, then challenge the "
             "initial assessment. Reject unsupported conclusions and redundant evidence. "
             "Look especially for omitted legal elements, deadlines, conditions, exceptions, "
@@ -440,7 +455,9 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
             audit.update(status=decision.status,selected_ids=list(decision.ids),comment=decision.comment,
                          reconciled=[asdict(a) for a in decision.assessments])
         return Finding(decision.ids,decision.status,decision.comment,decision.assessments)
-    except (DecisionValidationError,json.JSONDecodeError):
+    except (DecisionValidationError,json.JSONDecodeError) as exc:
+        if audit is not None:
+            audit["technical_retry"]=True
         # Invalid model output cannot become a legal conclusion. Continue with
         # other rows; do not silently fall back to the previous classifier.
         return unresolved("Vlerësimi nuk kaloi kontrollin e kërkesave dhe evidencës.",
