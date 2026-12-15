@@ -70,7 +70,12 @@ def _review(source,translated,target,account,token,post,legal_context="",referen
               "chat_template_kwargs":{"enable_thinking":False}},timeout=90)
     if response.status_code!=200:
         raise ValueError("Translation review unavailable (HTTP "+str(response.status_code)+").")
-    raw=extract_translation(response.json())
+    try:
+        raw=extract_translation(response.json())
+    except (ValueError,TypeError,KeyError,AttributeError) as exc:
+        # A provider response error is not a legal mistranslation. Keep the
+        # source reference and do not silently accept the translation.
+        raise TocQualityError(["Kontrolli dygjuhësh nuk ktheu një përgjigje të lexueshme." if target=="sq" else "Bilingual review did not return a readable response."],reference=reference) from exc
     raw=re.sub(r"^\s*"+chr(96)*3+r"(?:json)?\s*|\s*"+chr(96)*3+r"\s*$","",raw)
     try:
         value=json.loads(raw)
