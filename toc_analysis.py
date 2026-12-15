@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 11
+ANALYSIS_REVISION = 12
 
 @dataclass(frozen=True)
 class Evidence:
@@ -341,13 +341,14 @@ If complete=false, give a concrete issue. No claims of Commission approval."""
 
 def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                             corpus_confirmed=False,language="sq",post=None,
-                            eu_context="",retrieval_index=None,eu_act="",context_complete=True):
+                            eu_context="",retrieval_index=None,eu_act="",context_complete=True,
+                            prepared_corpus=None,stage_cache=None):
     from toc_legal_rules import (
         DecisionValidationError,parse_requirements,parse_assessments,reconcile,
     )
     from dataclasses import asdict
-    from toc_progressive import progressive_candidates, candidate_payload
-    from toc_context import national_trees
+    from toc_progressive import progressive_candidates, PreparedCorpus
+    from toc_performance import validated_stage
     selected,complete=candidates_for(unit,translated_text,evidence,retrieval_index)
 
     def unresolved(sq,en):
@@ -361,6 +362,9 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
     if not account or not token:
         raise ValueError("AI service is not configured")
     post=post or requests.post
+    corpus=prepared_corpus if prepared_corpus is not None else PreparedCorpus(evidence)
+    if corpus.evidence!=tuple(evidence):
+        raise ValueError("Prepared corpus does not match uploaded evidence")
     base={"eu_act_source_label":eu_act,"eu_reference":unit.reference,"eu_source":unit.text,
           "scope":scope,"comment_language":language,
           "eu_article_context_not_a_separate_assessment":eu_context}
@@ -372,16 +376,19 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                        {"role":"user","content":context}],
                       account,token,post,max_tokens=4096)
     def checked_call(rules,data,validate):
-        for attempt in range(2):
-            try:
-                return validate(call(rules,data))
-            except (DecisionValidationError,json.JSONDecodeError):
-                if attempt: raise
-                rules += "\nThe previous response failed schema/source validation. Return the exact requested JSON and literal source quotes."
+        def retry_call(original,data):
+            for attempt in range(2):
+                try:
+                    payload=call(original if not attempt else original+"\nThe previous response failed schema/source validation. Return the exact requested JSON and literal source quotes.",data)
+                    # Validate before checkpointing; no unverified response is retained.
+                    return validate(payload)
+                except (DecisionValidationError,json.JSONDecodeError):
+                    if attempt: raise
+        return validated_stage(stage_cache,rules,data,retry_call,lambda result:result)
     try:
         requirements=checked_call(EXTRACTION_RULES,base,lambda p:parse_requirements(p,unit.text))
         req_rows=[asdict(req) for req in requirements]
-        selected,screen_complete,limit=progressive_candidates(selected,evidence,base,req_rows,call)
+        selected,screen_complete,limit=progressive_candidates(selected,evidence,base,req_rows,call,prepared=corpus,checked_call=checked_call)
         if not screen_complete:
             return unresolved("Shqyrtimi i kuadrit kombëtar nuk mund të përfundojë brenda kufijve të analizës.",
                               "Screening the uploaded national framework could not be completed within analysis limits.")
@@ -390,7 +397,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                  "all_uploaded_units_in_context":len(selected)==len(evidence),
                  "all_uploaded_units_screened":screen_complete,
                  "user_confirms_relevant_corpus":corpus_confirmed,
-                 "candidates":candidate_payload(selected,national_trees(evidence))}
+                 "candidates":[corpus.rows[e.id] for e in selected]}
         first,fc,fi=checked_call(ASSESSMENT_RULES,context,lambda p:parse_assessments(p,requirements,
                                       selected,allow_gap=allow_gap,language=language))
         # Critical review re-examines the same source and requirement list.
