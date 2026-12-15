@@ -34,12 +34,12 @@ _OJ_CITATION_FOOTNOTE = re.compile(
     r"^\s*\(\s*\d{1,3}\s*\)\s+OJ\s+[LC]\b", re.IGNORECASE
 )
 
-ARTICLE_NUM = re.compile(r"^(?:Article|Neni)\s+(\d+[a-z]?)\b", re.I)
+ARTICLE_NUM = re.compile(r"^(?:Article|Neni)\s+(\d+[a-z]?(?:/\d+[a-z]?)?)\b", re.I)
 ANNEX_NUM = re.compile(r"^(?:ANNEX|ANEKSI|ANEKS|SHTOJCA)\s+([IVXLCDM]+|\d+)\b", re.I)
 MAX_SELECTED_ARTICLES = 120
 
 
-def split_toc_units(text: str) -> list[Provision]:
+def split_toc_units(text: str, *, max_units: int = 750) -> list[Provision]:
     """Split by legal unit, merging article title into the next paragraph.
 
     For an unnumbered article keep the complete article as one row. For
@@ -155,8 +155,8 @@ def split_toc_units(text: str) -> list[Provision]:
     reconstruction = "\n".join(unit.text for unit in result)
     if reconstruction != normalized:
         raise AssertionError("Segmentation did not preserve every source character.")
-    if len(result) > 750:
-        raise ValueError("Too many legal units (more than 750); split the directive.")
+    if len(result) > max_units:
+        raise ValueError(f"Too many legal units (more than {max_units}); split the document.")
     return result
 
 
