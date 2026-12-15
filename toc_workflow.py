@@ -351,20 +351,25 @@ def prepare_toc(filename: str, data: bytes) -> PreparedToc:
     )
 
 
-def _english_reference(reference: str) -> str:
-    """Use English labels for unnumbered article/annex references in Word."""
-    article = re.fullmatch(r"Neni\s+(\d+[a-z]?)", reference, re.I)
-    if article:
-        return "Article " + article.group(1)
-    annex = re.fullmatch(r"(?:ANEKSI|ANEKS)\s+([IVXLCDM]+|\d+)", reference, re.I)
-    if annex:
-        return "Annex " + annex.group(1)
+def localised_reference(reference,language):
+    """Translate only structural labels, never legal numbering."""
+    if language not in {"sq","en"}:
+        raise ValueError("Unsupported output language")
+    reference=re.sub(r"(?i)^(?:Neni|Article)\s+(?=\d)",
+                     "Article " if language=="en" else "Neni ",reference)
+    reference=re.sub(r"(?i)^(?:Annex|Aneksi|Aneks|Shtojca)\s+(?=[IVXLCDM0-9A-Z])",
+                     "Annex " if language=="en" else "Aneksi ",reference)
+    reference=re.sub(r"(?i)( / )(?:Article|Neni)\s+(?=\d)",
+                     r"\1"+("Article " if language=="en" else "Neni "),reference)
     return reference
+
+def _english_reference(reference):
+    return localised_reference(reference,"en")
 
 
 def export_word(
     prepared: PreparedToc, translations: dict[str, str] | None = None,
-    *, output_language: str = "sq",
+    *, output_language: str = "sq", display_title=None,
 ) -> bytes:
     """Generate a seven-column ToC in Albanian or English.
 
@@ -385,9 +390,9 @@ def export_word(
         units = list(prepared.units)
 
     images_by_reference = prepared.pictures
-    if output_language == "en":
+    if output_language in {"en","sq"}:
         original_to_english = {
-            unit.reference: _english_reference(unit.reference)
+            unit.reference: localised_reference(unit.reference,output_language)
             for unit in units
         }
         if len(set(original_to_english.values())) != len(units):
@@ -401,7 +406,7 @@ def export_word(
             for ref, value in prepared.pictures.items()
         }
     return create_toc_using_template(
-        built_in_blank_toc(language=output_language), units, prepared.title,
+        built_in_blank_toc(language=output_language), units, display_title or prepared.title,
         output_language=output_language,
         media_by_ref=images_by_reference,
         # Translated text offsets do not correspond to original source.
