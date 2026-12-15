@@ -4,7 +4,7 @@ from unittest.mock import patch
 from toc_builder import Provision
 from toc_analysis import Evidence,analyse_unit_structured
 from toc_article_map import ArticleMap,MAX_ROW_CANDIDATES,article_key
-from toc_legal_rules import parse_requirements,DecisionValidationError
+from toc_legal_rules import parse_requirements,parse_assessments,DecisionValidationError
 
 def assessment(eid,quote,outcome="covered"):
     return {"assessments":[{"id":"R1","outcome":outcome,
@@ -70,6 +70,27 @@ class ArticleMapTests(unittest.TestCase):
         self.assertEqual(model.call_count,3)
         self.assertEqual(finding.status,"F")
         self.assertEqual(finding.requirements[0].requirement.anchor,self.unit.text)
+
+    def test_production_id_only_national_evidence(self):
+        extraction={"requirements":[{"source_id":"EU1","kind":"definition",
+                                     "description":"Definition of seasonal worker"}]}
+        good=assessment(self.national.id,self.national.text)
+        good["assessments"][0]["evidence"]=[{"id":self.national.id}]
+        with patch("toc_analysis._model",side_effect=[extraction,good,good]) as model:
+            finding=analyse_unit_structured(self.unit,"",self.evidence,account="a",token="t",
+                scope="Legjislacioni në fuqi",language="en",article_map=self.mapping,exhaustive=False)
+        self.assertEqual(model.call_count,3)
+        self.assertEqual(finding.status,"F")
+        self.assertEqual(finding.requirements[0].evidence,((self.national.id,self.national.text),))
+        reqs=parse_requirements(extraction,self.unit.text,allow_source_id=True)
+        with self.assertRaises(DecisionValidationError):
+            parse_assessments(good,reqs,[self.national],allow_gap=False)
+        good["assessments"][0]["evidence"]=[{"id":"UNKNOWN"}]
+        with self.assertRaises(DecisionValidationError):
+            parse_assessments(good,reqs,[self.national],allow_gap=False,allow_source_ids=True)
+        good["assessments"][0]["evidence"]=[{"id":self.national.id,"quote":"invented law"}]
+        with self.assertRaises(DecisionValidationError):
+            parse_assessments(good,reqs,[self.national],allow_gap=False,allow_source_ids=True)
 
     def test_unique_whitespace_layout_recovers_original_quote(self):
         rows={"requirements":[{"anchor":"The authority shall inspect.",
