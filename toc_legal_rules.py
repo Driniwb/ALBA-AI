@@ -66,7 +66,7 @@ def _quote(value,source):
             return matches[0].group()
     _fail("Quote is not present in the supplied source")
 
-def parse_requirements(payload,source):
+def parse_requirements(payload,source,*,allow_source_id=False):
     if not isinstance(payload,dict) or set(payload)!={"requirements"}:
         _fail("Invalid requirement extraction schema")
     rows=payload["requirements"]
@@ -75,9 +75,18 @@ def parse_requirements(payload,source):
     result=[]
     seen=set()
     for i,row in enumerate(rows,1):
-        if not isinstance(row,dict) or set(row)!={"anchor","kind","description"}:
+        if not isinstance(row,dict):
             _fail("Invalid requirement fields")
-        anchor=_quote(row["anchor"],source)
+        if allow_source_id and set(row)=={"source_id","kind","description"}:
+            # EU1 identifies the exact current source unit, not its parent
+            # article, an external text, or a paraphrase supplied by the AI.
+            if row["source_id"]!="EU1" or not source.strip():
+                _fail("Unknown EU source ID")
+            anchor=source
+        elif set(row)=={"anchor","kind","description"}:
+            anchor=_quote(row["anchor"],source)
+        else:
+            _fail("Invalid requirement fields")
         kind=_string(row["kind"],40)
         desc=_string(row["description"],400)
         if kind not in KINDS or (anchor,kind,desc) in seen:
