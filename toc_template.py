@@ -60,23 +60,21 @@ def built_in_blank_toc(*, language: str = "sq") -> bytes:
     )
     if language == "en":
         top.cells[2].merge(top.cells[6]).text = (
-            "Proposed Albanian legislation (title of the draft act)\n"
+            "National legislation\n"
             "1.1. ........\n"
             "F – Fully aligned\n"
             "P – Partially aligned\n"
             "N – Not aligned\n"
-            "N/A – Not relevant for approximation\n"
-            "Degree of concordance: [subject to legal assessment]"
+            "N/A – Not applicable for approximation"
         )
     else:
         top.cells[2].merge(top.cells[6]).text = (
-            "Legjislacioni shqiptar i propozuar (titulli i projektaktit)\n"
+            "Legjislacioni kombëtar\n"
             "1.1. ........\n"
             "F – Plotësisht e harmonizuar\n"
             "P – Pjesërisht e harmonizuar\n"
             "N – Pa Harmonizuar\n"
-            "N/A – jo relevante për përafrim\n"
-            "Shkalla e përputhshmërisë: [për vlerësim juridik]"
+            "N/A – Jo e aplikueshme për përafrim"
         )
     for cell, value in zip(table.rows[1].cells, map(str, range(1, 8))):
         cell.text = value
@@ -224,23 +222,15 @@ def create_toc_using_template(
     if first is not None:
         _replace_text_preserving_pictures(
             first, directive_title + (
-                " (Table of Concordance — technical draft)"
+                " (Table of Concordance)"
                 if output_language == "en" else
-                " (Tabelë përputhshmërie — draft teknik)"
+                " (Tabelë përputhshmërie)"
             )
         )
     _replace_text_preserving_pictures(
         table.rows[0].cells[0].paragraphs[0], directive_title
     )
-    if len(doc.paragraphs) > 1 and not doc.paragraphs[1].text.strip():
-        doc.paragraphs[1].text = (
-            "TECHNICAL DRAFT: compare extracted text with the authentic source; "
-            "provision segmentation and legal concordance have not been verified."
-            if output_language == "en" else
-            "PROVË TEKNIKE: teksti i nxjerrë duhet krahasuar me burimin autentik; "
-            "ndarja e dispozitave dhe përputhshmëria juridike nuk janë verifikuar."
-        )
-    doc.core_properties.author = "ALBA AI (prototype)"
+    doc.core_properties.author = "ALBA AI"
     doc.core_properties.last_modified_by = ""
     right = table.rows[0].cells[2]
     for paragraph in right.paragraphs:
