@@ -53,10 +53,10 @@ def repair_albanian_pdf_spacing(text):
 def national_evidence(filename, data, act, index):
     if not act.strip() or len(act) > 450:
         raise ValueError("Konfirmoni referencën e plotë të aktit kombëtar.")
-    check = screen_upload(filename, data, public_legal=True, max_chars=240000)
+    check = screen_upload(filename, data, public_legal=True, max_chars=400000)
     if check.blocked or scan_text_fields(act, public_legal=True).blocked:
         raise ValueError("Akti kombëtar nuk kaloi kontrollin e dokumentit publik.")
-    source = extract_document(filename, data)
+    source = extract_document(filename, data, max_chars=400000)
     # The first pilot cannot faithfully reproduce national figures/tables.
     # Do not accept a national source with known non-text content silently.
     from toc_media import extract_source_media
