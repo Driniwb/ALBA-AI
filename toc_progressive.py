@@ -9,7 +9,7 @@ from toc_retrieval import MAX_CANDIDATES, MAX_CONTEXT
 from toc_context import national_trees
 from toc_legal_rules import DecisionValidationError
 
-MAX_SCAN_BATCHES=12
+MAX_SCAN_BATCHES=48
 INITIAL_CANDIDATES=12
 BATCH_SIZE=32
 BATCH_CHARS=28000
