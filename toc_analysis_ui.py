@@ -4,7 +4,7 @@ import re
 import streamlit as st
 import importlib
 import toc_analysis
-if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 15:
+if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 16:
     toc_analysis = importlib.reload(toc_analysis)
 from toc_analysis import national_evidence, analyse_unit_structured, export_analysis, act_identity
 from toc_bilingual import evidence_languages, translate_selected, translate_labels
@@ -17,7 +17,7 @@ from toc_ai_fallback import session_transport, service_message
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 19
+UI_REVISION = 20
 
 def render_analysis_inputs(*,force=False):
     """Show national uploads before any EU import or translation can stop the page."""
@@ -254,6 +254,13 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         if technical:
             st.caption((f"{len(technical)} rows failed technical validation; successful classifications are retained." if en else
                         f"{len(technical)} rreshta nuk kaluan kontrollin teknik; klasifikimet e vlefshme ruhen."))
+            stage_labels={"extraction":"nxjerrja e kërkesave","screening":"shqyrtimi i evidencës","assessment":"vlerësimi","review":"kontrolli juridik"}
+            with st.expander("Technical diagnostics" if en else "Diagnostika teknike"):
+                for ref in technical[:20]:
+                    a=st.session_state.get("toc_decision_audits",{}).get(ref,{})
+                    stage=a.get("validation_stage","")
+                    detail=a.get("validation_error","response validation failed")
+                    st.text(f"{ref}: {stage if en else stage_labels.get(stage,stage)} — {detail}")
             if st.button("Retry technical failures" if en else "Riprovo rreshtat me gabime teknike",key="toc_retry_technical"):
                 for ref in technical:
                     findings.pop(ref,None)
@@ -264,6 +271,10 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                 st.session_state.pop("toc_ai_last_error",None)
                 st.rerun()
     if pending and not st.session_state["toc_legal_running"]:
+        router=session_transport(st.session_state,st.secrets)
+        stats=router.snapshot()
+        if stats.get("gemini_retry_after",0)>0:
+            st.caption(("Gemini cooldown: " if en else "Gemini: kufizim aktiv; intervali i riprovimit (sekonda): ")+str(stats["gemini_retry_after"]))
         if st.session_state["toc_legal_error"]:
             st.error(st.session_state.get("toc_ai_last_error") or ("Analysis or translation was interrupted. Completed results are retained; you can resume." if en else "Analiza ose përkthimi u ndërpre. Rezultatet ekzistuese ruhen; mund të vazhdosh."))
         if st.button(create_label if not findings else ("Resume analysis" if en else "Vazhdo analizën"),
@@ -346,6 +357,10 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                     continue
                 findings[u.reference]=finding
                 assessed.pop(u.reference,None)
+            recent=[u.reference for u in prepared.units if u.reference in findings][-2:]
+            if len(recent)==2 and all(audits.get(ref,{}).get("technical_retry") for ref in recent):
+                failed=True
+                st.session_state["toc_ai_last_error"]=("Two consecutive technical failures. Check diagnostics before retrying." if en else "Dy rreshta radhazi nuk kaluan kontrollin teknik. Kontrollo diagnostikën përpara riprovimit.")
             if failed:
                 st.session_state["toc_legal_running"]=False
                 st.session_state["toc_legal_error"]=True
