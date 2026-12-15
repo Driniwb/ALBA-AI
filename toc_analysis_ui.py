@@ -238,7 +238,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
     findings=st.session_state["toc_legal_results"]
     pending=[u for u in prepared.units if u.reference not in findings]
     st.caption(f"{len(evidence)} national provisions identified." if en else f"{len(evidence)} njësi kombëtare të identifikuara.")
-    st.progress(len(findings)/len(prepared.units),text=(f"Analysed {len(findings)} / {len(prepared.units)} EU provisions" if en else f"Analizuar {len(findings)} / {len(prepared.units)} njësi të BE-së"))
+    st.progress(len(findings)/len(prepared.units),text=(f"Processed {len(findings)} / {len(prepared.units)} EU provisions" if en else f"Përpunuar {len(findings)} / {len(prepared.units)} njësi të BE-së"))
     if st.session_state.get("toc_article_map") is not None:
         st.caption(f"{len(st.session_state['toc_article_map'].groups)} grupe nenesh të indeksuara lokalisht; pa thirrje API për indeksimin.")
     retrieval=st.session_state.get("toc_retrieval_index")
@@ -248,6 +248,21 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
     elif retrieval is not None and retrieval.mode=="mixed":
         st.caption("Long provisions also use local legal search."
                    if en else "Për dispozitat e gjata përdoret edhe kërkimi juridik lokal.")
+    if not st.session_state["toc_legal_running"]:
+        technical=[ref for ref,f in findings.items() if not f.status and
+                   st.session_state.get("toc_decision_audits",{}).get(ref,{}).get("technical_retry")]
+        if technical:
+            st.caption((f"{len(technical)} rows failed technical validation; successful classifications are retained." if en else
+                        f"{len(technical)} rreshta nuk kaluan kontrollin teknik; klasifikimet e vlefshme ruhen."))
+            if st.button("Retry technical failures" if en else "Riprovo rreshtat me gabime teknike",key="toc_retry_technical"):
+                for ref in technical:
+                    findings.pop(ref,None)
+                    st.session_state.get("toc_decision_audits",{}).pop(ref,None)
+                    st.session_state.get("toc_assessed_rows",{}).pop(ref,None)
+                st.session_state["toc_legal_running"]=True
+                st.session_state["toc_legal_error"]=False
+                st.session_state.pop("toc_ai_last_error",None)
+                st.rerun()
     if pending and not st.session_state["toc_legal_running"]:
         if st.session_state["toc_legal_error"]:
             st.error(st.session_state.get("toc_ai_last_error") or ("Analysis or translation was interrupted. Completed results are retained; you can resume." if en else "Analiza ose përkthimi u ndërpre. Rezultatet ekzistuese ruhen; mund të vazhdosh."))
@@ -294,6 +309,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                     context,context_complete=tree.context(u)
                     cache=checkpoints.setdefault(u.reference,{})
                     audit=audits.setdefault(u.reference,{})
+                    audit.pop("technical_retry",None)
                     jobs.append((u.reference,(u,context,context_complete,cache,audit,
                                               (translations or {}).get(u.reference,""))))
             # Workers only receive plain immutable inputs and their own
@@ -313,7 +329,8 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                     st.session_state["toc_ai_last_error"]=service_message(result.error,output_language)
                 else:
                     assessed[result.key]=result.value
-                    checkpoints.pop(result.key,None)
+                    if not audits.get(result.key,{}).get("technical_retry"):
+                        checkpoints.pop(result.key,None)
             # Translate on the main thread to share the evidence cache safely.
             # Preserve all successful assessments, even if another row failed.
             for u in batch:
@@ -349,7 +366,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             word=export_analysis(blank_word,prepared.units,findings,evidence,scope=scope,language=output_language,
                 display_texts=st.session_state.get("toc_national_display",{}),
                 display_labels=st.session_state.get("toc_national_labels",{}),
-                source_languages=st.session_state.get("toc_national_languages",{}),strict_validation=True,preserve_existing=preserve_existing)
+                source_languages=st.session_state.get("toc_national_languages",{}),strict_validation=True,preserve_existing=preserve_existing,targeted_analysis=not exhaustive)
         except (ValueError,AssertionError):
             st.error("Eksporti u bllokua nga kontrolli i integritetit.")
             return
@@ -357,7 +374,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             file_name="ALBA_Partial_ToC_Draft.docx" if pending else "ALBA_Full_ToC_Draft.docx",mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             key="toc_full_download")
 
-        if not pending:
+        if not pending and exhaustive:
             from toc_drafting_ui import render_drafting
             render_drafting(prepared,findings,evidence,st.session_state.get("toc_decision_audits",{}),
                 scope=scope,confirmed=confirmed,language=output_language,analysis_key=key)
