@@ -4,7 +4,7 @@ import re
 import streamlit as st
 import importlib
 import toc_analysis
-if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 16:
+if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 17:
     toc_analysis = importlib.reload(toc_analysis)
 from toc_analysis import national_evidence, analyse_unit_structured, export_analysis, act_identity
 from toc_bilingual import evidence_languages, translate_selected, translate_labels
@@ -17,7 +17,7 @@ from toc_ai_fallback import session_transport, service_message
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 20
+UI_REVISION = 21
 
 def render_analysis_inputs(*,force=False):
     """Show national uploads before any EU import or translation can stop the page."""
@@ -114,21 +114,17 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
     fingerprints=[(name,hashlib.sha256(data).hexdigest()) for name,data in uploads]
     input_key=hashlib.sha256(repr((UI_REVISION,prepared.source_id,scope,output_language,
                                  fingerprints,preserve_existing)).encode()).hexdigest()
-    confirmed=st.checkbox(
-        "The uploaded acts cover all relevant national legislation"
-        if en else "Aktet e ngarkuara mbulojnë të gjithë legjislacionin kombëtar relevant",
-        key="toc_corpus_v4_"+input_key[:20],
-        help="Optional. Missing evidence is not automatically a legal gap."
-        if en else "Opsionale. Mungesa e evidencës nuk nënkupton automatikisht mangësi juridike.")
-    exhaustive=False
-    if confirmed:
-        exhaustive=st.checkbox("Full-corpus screening for gap findings (more AI requests)" if en else
-            "Shqyrtim i plotë i kuadrit për klasifikimet P/N (më shumë kërkesa AI)",
-            value=False,key="toc_exhaustive_"+input_key[:20])
-    st.caption(("Full screening examines every uploaded provision per EU unit." if en else
-                "Shqyrtimi i plotë kontrollon çdo dispozitë të ngarkuar për çdo njësi të BE-së.") if exhaustive else
-               ("Targeted analysis: local article mapping, evidence-based assessment and review. Unconfirmed gaps remain unresolved." if en else
-                "Analizë e orientuar: kërkim lokal sipas nenit, vlerësim mbi evidencën dhe kontroll juridik. Boshllëqet e pakonfirmuara mbeten për verifikim."))
+    # Optional legal scope controls, hidden by default.
+    with st.expander("Analysis options" if en else "Opsione të analizës"):
+        confirmed=st.checkbox(
+            "Uploaded acts cover all relevant national legislation" if en else
+            "Aktet e ngarkuara mbulojnë të gjithë legjislacionin relevant",
+            key="toc_corpus_v4_"+input_key[:20])
+        exhaustive=False
+        if confirmed:
+            exhaustive=st.checkbox("Full-corpus gap assessment (P/N)" if en else
+                "Shqyrtim i plotë për klasifikimet P/N",
+                value=False,key="toc_exhaustive_"+input_key[:20])
     key=hashlib.sha256(repr((input_key,confirmed,exhaustive)).encode()).hexdigest()
     if st.session_state.get("toc_legal_key")!=key:
         st.session_state["toc_legal_key"]=key
@@ -142,9 +138,8 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                       "toc_decision_audits","toc_request_metrics","toc_drafting_state","toc_ai_last_error","toc_article_map"):
             st.session_state.pop(field,None)
     if not st.session_state.get("toc_legal_authorized"):
-        st.caption("By selecting Create ToC, you authorise analysis and, where needed, translation of these public legal texts by Cloudflare Workers AI or, if configured, Google Gemini as fallback. Public texts only."
-                   if en else "Me klikimin e Krijo ToC autorizon analizën dhe, kur nevojitet, përkthimin e këtyre akteve publike te Cloudflare Workers AI ose, kur është konfiguruar, Google Gemini si alternativë. Vetëm tekste publike.")
-        if not st.button(create_label,key="toc_start_analysis",type="primary",use_container_width=True):
+        if not st.button(create_label,key="toc_start_analysis",type="primary",use_container_width=True,
+                         help="Public legal texts only. Clicking authorises Cloudflare/Gemini processing." if en else "Vetëm akte publike. Klikimi autorizon përpunimin me Cloudflare/Gemini."):
             return
         st.session_state["toc_legal_authorized"]=True
         st.session_state["toc_legal_running"]=True
@@ -237,25 +232,13 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
     evidence=st.session_state["toc_legal_evidence"]
     findings=st.session_state["toc_legal_results"]
     pending=[u for u in prepared.units if u.reference not in findings]
-    st.caption(f"{len(evidence)} national provisions identified." if en else f"{len(evidence)} njësi kombëtare të identifikuara.")
-    st.progress(len(findings)/len(prepared.units),text=(f"Processed {len(findings)} / {len(prepared.units)} EU provisions" if en else f"Përpunuar {len(findings)} / {len(prepared.units)} njësi të BE-së"))
-    if st.session_state.get("toc_article_map") is not None:
-        st.caption(f"{len(st.session_state['toc_article_map'].groups)} grupe nenesh të indeksuara lokalisht; pa thirrje API për indeksimin.")
-    retrieval=st.session_state.get("toc_retrieval_index")
-    if retrieval is not None and retrieval.mode=="fallback":
-        st.caption("Semantic search unavailable; using local legal search."
-                   if en else "Kërkimi semantik nuk është i disponueshëm; po përdoret kërkimi juridik lokal.")
-    elif retrieval is not None and retrieval.mode=="mixed":
-        st.caption("Long provisions also use local legal search."
-                   if en else "Për dispozitat e gjata përdoret edhe kërkimi juridik lokal.")
+    st.progress(len(findings)/len(prepared.units),text=(f"Processed {len(findings)} / {len(prepared.units)}" if en else f"Përpunuar {len(findings)} / {len(prepared.units)} dispozita"))
     if not st.session_state["toc_legal_running"]:
         technical=[ref for ref,f in findings.items() if not f.status and
                    st.session_state.get("toc_decision_audits",{}).get(ref,{}).get("technical_retry")]
         if technical:
-            st.caption((f"{len(technical)} rows failed technical validation; successful classifications are retained." if en else
-                        f"{len(technical)} rreshta nuk kaluan kontrollin teknik; klasifikimet e vlefshme ruhen."))
             stage_labels={"extraction":"nxjerrja e kërkesave","screening":"shqyrtimi i evidencës","assessment":"vlerësimi","review":"kontrolli juridik"}
-            with st.expander("Technical diagnostics" if en else "Diagnostika teknike"):
+            with st.expander((f"Technical errors ({len(technical)})" if en else f"Gabime teknike ({len(technical)})")):
                 for ref in technical[:20]:
                     a=st.session_state.get("toc_decision_audits",{}).get(ref,{})
                     stage=a.get("validation_stage","")
@@ -273,8 +256,6 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
     if pending and not st.session_state["toc_legal_running"]:
         router=session_transport(st.session_state,st.secrets)
         stats=router.snapshot()
-        if stats.get("gemini_retry_after",0)>0:
-            st.caption(("Gemini cooldown: " if en else "Gemini: kufizim aktiv; intervali i riprovimit (sekonda): ")+str(stats["gemini_retry_after"]))
         if st.session_state["toc_legal_error"]:
             st.error(st.session_state.get("toc_ai_last_error") or ("Analysis or translation was interrupted. Completed results are retained; you can resume." if en else "Analiza ose përkthimi u ndërpre. Rezultatet ekzistuese ruhen; mund të vazhdosh."))
         if st.button(create_label if not findings else ("Resume analysis" if en else "Vazhdo analizën"),
@@ -374,9 +355,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         if not pending:
             st.session_state["toc_legal_running"]=False
         counts={s:sum(f.status==s for f in findings.values()) for s in ("F","P","N","N/A","")}
-        st.write(" · ".join(f"{s or 'Për verifikim'}: {n}" for s,n in counts.items()))
-        if pending:
-            st.warning("Draft i pjesshëm: njësitë e paanalizuara mbeten pa klasifikim.")
+        st.write(" · ".join(f"{s or ('Unresolved' if en else 'Për verifikim')}: {n}" for s,n in counts.items()))
         try:
             word=export_analysis(blank_word,prepared.units,findings,evidence,scope=scope,language=output_language,
                 display_texts=st.session_state.get("toc_national_display",{}),
@@ -389,7 +368,8 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             file_name="ALBA_Partial_ToC_Draft.docx" if pending else "ALBA_Full_ToC_Draft.docx",mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             key="toc_full_download")
 
-        if not pending and exhaustive:
-            from toc_drafting_ui import render_drafting
-            render_drafting(prepared,findings,evidence,st.session_state.get("toc_decision_audits",{}),
-                scope=scope,confirmed=confirmed,language=output_language,analysis_key=key)
+        if not pending and exhaustive and any(f.status in {"P","N"} for f in findings.values()):
+            with st.expander("Legislative proposals" if en else "Propozime legjislative"):
+                from toc_drafting_ui import render_drafting
+                render_drafting(prepared,findings,evidence,st.session_state.get("toc_decision_audits",{}),
+                    scope=scope,confirmed=confirmed,language=output_language,analysis_key=key)
