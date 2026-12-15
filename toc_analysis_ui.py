@@ -16,8 +16,11 @@ from toc_performance import run_batch, BATCH_ROWS, RequestMetrics
 from toc_ai_fallback import session_transport, service_message
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
+from toc_resume import project_identity,pack_project,restore_project,resume_word
+from toc_browser_checkpoint import browser_checkpoint
+from toc_bilingual import label_language
 
-UI_REVISION = 24
+UI_REVISION = 25
 
 def render_analysis_inputs(*,force=False):
     """Show national uploads before any EU import or translation can stop the page."""
@@ -95,11 +98,11 @@ def _local_reference(filename, data):
         return "","Dokumenti nuk mund të lexohet. Kontrolloni formatin e skedarit."
 
 
-def render_analysis(prepared, blank_word, translations, output_language, *, scope, files, preserve_existing=False):
+def render_analysis(prepared, blank_word, translations, output_language, *, scope, files, preserve_existing=False,resume_existing=False,reset_existing=False):
     if scope is None:
         return
     en = output_language == "en"
-    create_label = ("Analyse existing ToC" if en else "Analizo tabelën ekzistuese") if preserve_existing else ("Create ToC" if en else "Krijo ToC")
+    create_label = ("Resume ToC" if en else "Vazhdo draftin") if resume_existing else (("Analyse existing ToC" if en else "Analizo tabelën ekzistuese") if preserve_existing else ("Create ToC" if en else "Krijo ToC"))
     st.subheader("Concordance analysis" if en else "Analiza e përputhshmërisë")
     if not files:
         st.session_state["toc_legal_running"]=False
@@ -113,7 +116,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
     uploads=[(file.name,file.getvalue()) for file in files]
     fingerprints=[(name,hashlib.sha256(data).hexdigest()) for name,data in uploads]
     input_key=hashlib.sha256(repr((UI_REVISION,prepared.source_id,scope,output_language,
-                                 fingerprints,preserve_existing)).encode()).hexdigest()
+                                 fingerprints,preserve_existing,resume_existing,reset_existing)).encode()).hexdigest()
     # Optional legal scope controls, hidden by default.
     with st.expander("Analysis options" if en else "Opsione të analizës"):
         confirmed=st.checkbox(
@@ -121,13 +124,22 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             "Aktet e ngarkuara mbulojnë të gjithë legjislacionin relevant",
             key="toc_corpus_v4_"+input_key[:20])
         detailed=st.checkbox("Detailed legal review" if en else "Kontroll juridik i thelluar",
-                             value=False,key="toc_detailed_"+input_key[:20])
+                             value=False,key="toc_detailed_"+input_key[:20],disabled=resume_existing)
+        if resume_existing:
+            detailed=False
+        backup=None
+        autosave=False
+        if not detailed:
+            autosave=st.checkbox("Automatic browser checkpoint" if en else "Ruajtje automatike në shfletues",value=True,key="toc_autosave_"+input_key[:20],help="Public legal documents only. Saved on this device; reupload the same acts to resume." if en else "Vetëm akte publike. Ruhet në këtë pajisje; ngarko të njëjtat akte për të vazhduar.")
+            backup=st.file_uploader("Restore project backup (.json)" if en else "Rikthe projektin (.json)",type=["json"],key="toc_backup_"+input_key[:20])
         exhaustive=False
         if confirmed and detailed:
             exhaustive=st.checkbox("Full-corpus gap assessment (P/N)" if en else
                 "Shqyrtim i plotë për klasifikimet P/N",
                 value=False,key="toc_exhaustive_"+input_key[:20])
-    key=hashlib.sha256(repr((input_key,confirmed,detailed,exhaustive)).encode()).hexdigest()
+    backup_data=backup.getvalue() if backup is not None else None
+    backup_id=hashlib.sha256(backup_data).hexdigest() if backup_data is not None else ""
+    key=hashlib.sha256(repr((input_key,confirmed,detailed,exhaustive,autosave,backup_id)).encode()).hexdigest()
     if st.session_state.get("toc_legal_key")!=key:
         st.session_state["toc_legal_key"]=key
         st.session_state["toc_legal_results"]={}
@@ -138,7 +150,8 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         for field in ("toc_legal_evidence","toc_legal_descriptors","toc_legal_metadata","toc_retrieval_index",
                       "toc_national_display","toc_national_labels","toc_national_languages","toc_pending_finding",
                       "toc_prepared_corpus","toc_eu_tree","toc_row_checkpoints","toc_assessed_rows",
-                      "toc_decision_audits","toc_request_metrics","toc_drafting_state","toc_ai_last_error","toc_article_map"):
+                      "toc_decision_audits","toc_request_metrics","toc_drafting_state","toc_ai_last_error","toc_article_map",
+                      "toc_checkpoint_loaded","toc_browser_disabled","toc_word_restored","toc_checkpoint_warning","toc_saved_rows"):
             st.session_state.pop(field,None)
     if not st.session_state.get("toc_legal_authorized"):
         if not st.button(create_label,key="toc_start_analysis",type="primary",use_container_width=True,
@@ -235,6 +248,95 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             return
     evidence=st.session_state["toc_legal_evidence"]
     findings=st.session_state["toc_legal_results"]
+    if not detailed:
+        identity=project_identity(prepared.units,evidence,scope,output_language,confirmed)
+        try:
+            if "toc_national_languages" not in st.session_state:
+                st.session_state["toc_national_languages"]=evidence_languages(evidence)
+            langs=st.session_state["toc_national_languages"]
+            display=st.session_state.setdefault("toc_national_display",{})
+            labels=st.session_state.setdefault("toc_national_labels",{})
+            for e in evidence:
+                k=(e.act,e.source);full=act_identity(e.act)[0]
+                if label_language(full,langs[k])==output_language:
+                    labels[k]=full
+            if not st.session_state.get("toc_checkpoint_loaded"):
+                if resume_existing and not st.session_state.get("toc_word_restored"):
+                    recovered,texts,skipped=resume_word(blank_word,prepared.units,evidence,scope,output_language)
+                    findings.update(recovered);display.update(texts)
+                    st.session_state["toc_word_restored"]=True
+                    st.session_state["toc_saved_rows"]=len(recovered)
+                    if skipped:
+                        st.session_state["toc_checkpoint_warning"]=(f"{skipped} saved rows do not match the uploaded national text and will be reanalysed." if en else f"{skipped} rreshta të ruajtur nuk përputhen me tekstin e aktit dhe do të rianalizohen.")
+                raw=None
+                if backup_data is not None:
+                    raw=backup_data.decode("utf-8")
+                elif autosave and not reset_existing and not st.session_state.get("toc_browser_disabled"):
+                    response=browser_checkpoint(identity)
+                    if response is None:
+                        if st.button("Continue without browser recovery" if en else "Vazhdo pa rikthim nga shfletuesi",key="toc_skip_browser_read"):
+                            st.session_state["toc_browser_disabled"]=True
+                            st.rerun()
+                        return
+                    if response.get("ok"):
+                        raw=response.get("value")
+                    else:
+                        st.session_state["toc_browser_disabled"]=True
+                if raw is not None:
+                    try:
+                        recovered,texts,titles=restore_project(raw,identity,prepared.units,evidence,output_language)
+                    except (ValueError,TypeError,KeyError):
+                        if backup_data is not None:
+                            st.error("The backup does not match the uploaded sources." if en else "Kopja rezervë nuk përputhet me aktet e ngarkuara.")
+                            return
+                        st.session_state["toc_browser_disabled"]=True
+                        st.session_state["toc_checkpoint_warning"]=("Saved browser checkpoint could not be restored." if en else "Kopja në shfletues nuk mund të rikthehej.")
+                    else:
+                        # The expressly uploaded Word has priority over the
+                        # automatic checkpoint when both contain the same row.
+                        if backup_data is not None:
+                            findings.update(recovered);display.update(texts);labels.update(titles)
+                        else:
+                            for ref,f in recovered.items():
+                                findings.setdefault(ref,f)
+                            for eid,text in texts.items():
+                                display.setdefault(eid,text)
+                            for k,title in titles.items():
+                                labels.setdefault(k,title)
+                        st.session_state["toc_saved_rows"]=len(findings)
+                st.session_state["toc_checkpoint_loaded"]=True
+                st.session_state["toc_legal_running"]=False if findings else st.session_state["toc_legal_running"]
+                st.rerun()
+            if st.session_state.get("toc_checkpoint_warning"):
+                st.warning(st.session_state["toc_checkpoint_warning"])
+            if st.session_state.get("toc_saved_rows") and not st.session_state["toc_legal_running"]:
+                st.write((f"Restored {st.session_state['toc_saved_rows']} classified rows." if en else
+                          f"U rikthyen {st.session_state['toc_saved_rows']} rreshta me klasifikim."))
+            if any(f.status for f in findings.values()):
+                raw=pack_project(identity,findings,evidence,display,labels,langs,output_language)
+                st.download_button("Save project (.json)" if en else "Ruaj projektin (.json)",
+                    data=raw.encode("utf-8"),file_name="ALBA_ToC_Project.json",mime="application/json",
+                    key="toc_project_download",on_click="ignore")
+                if autosave and not st.session_state.get("toc_browser_disabled"):
+                    response=browser_checkpoint(identity,raw)
+                    if response is None:
+                        # Do not start the next AI row until the browser has
+                        # acknowledged this checkpoint. A blocked browser can
+                        # still continue with the manual backup.
+                        if st.button("Continue without automatic saving" if en else "Vazhdo pa ruajtje automatike",key="toc_skip_browser_write"):
+                            st.session_state["toc_browser_disabled"]=True
+                            st.rerun()
+                        return
+                    if not response.get("ok"):
+                        st.session_state["toc_browser_disabled"]=True
+                        st.warning("Browser storage unavailable; save the project file." if en else "Ruajtja në shfletues nuk është e disponueshme; ruaj projektin.")
+        except (ValueError,TypeError,KeyError,UnicodeError):
+            st.session_state["toc_browser_disabled"]=True
+            if backup_data is not None and not st.session_state.get("toc_checkpoint_loaded"):
+                st.error("Invalid project backup." if en else "Kopje rezervë e pavlefshme.")
+                return
+            st.session_state["toc_checkpoint_loaded"]=True
+            st.warning("Project checkpoint unavailable." if en else "Ruajtja e projektit nuk është e disponueshme.")
     pending=[u for u in prepared.units if u.reference not in findings]
     st.progress(len(findings)/len(prepared.units),text=(f"Processed {len(findings)} / {len(prepared.units)}" if en else f"Përpunuar {len(findings)} / {len(prepared.units)} dispozita"))
     if not st.session_state["toc_legal_running"]:
@@ -270,6 +372,10 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             st.session_state["toc_legal_error"]=False
             st.rerun()
     if pending and st.session_state["toc_legal_running"]:
+        if st.button("Pause" if en else "Ndalo përkohësisht",key="toc_pause_analysis"):
+            st.session_state["toc_legal_running"]=False
+            st.session_state["toc_legal_error"]=False
+            st.rerun()
         try:
             metrics=st.session_state.get("toc_request_metrics")
             if metrics is None:
