@@ -89,6 +89,33 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(ctx.exception.provider,"Gemini")
         self.assertEqual(post.call_count,2)
 
+    def test_gemini_quota_cooldown_blocks_repeated_requests(self):
+        limited=response(429,{"error":{"details":[
+            {"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[
+                {"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]},
+            {"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"90s"}]}})
+        clock=[100]
+        post=Mock(side_effect=[cf_error(3036),limited,gemini()])
+        router=TextFallback("test-google",post=post,clock=lambda:clock[0])
+        for _ in range(2):
+            with self.assertRaises(ProviderUnavailable) as ctx:
+                call(router)
+            self.assertEqual(ctx.exception.code,"REQUEST_RATE")
+        self.assertEqual(post.call_count,2)
+        self.assertEqual(router.snapshot()["gemini_retry_after"],90)
+        clock[0]=191
+        self.assertEqual(call(router).status_code,200)
+        self.assertEqual(post.call_count,3)
+
+    def test_daily_quota_is_not_a_minute_limit(self):
+        from toc_ai_fallback import gemini_rate_limit
+        limited=response(429,{"error":{"details":[
+            {"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[
+                {"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}})
+        code,until=gemini_rate_limit(limited,100)
+        self.assertEqual(code,"DAILY_QUOTA")
+        self.assertGreater(until,160)
+
     def test_network_error_uses_reserve(self):
         router=TextFallback("test-google",post=Mock(side_effect=[requests.exceptions.Timeout(),gemini()]))
         self.assertEqual(call(router).status_code,200)
