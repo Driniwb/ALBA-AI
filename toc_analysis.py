@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 18
+ANALYSIS_REVISION = 19
 
 @dataclass(frozen=True)
 class Evidence:
@@ -311,8 +311,9 @@ partial = some elements covered, others materially missing or incompatible;
 absent = no legal coverage after examination of the relevant confirmed corpus;
 not_applicable = objective legal reason, NOT missing evidence or accession alone;
 unresolved = missing source/context, incomplete search, uncertain legal interpretation.
-Use only the national candidate IDs and a literal contiguous quote from each
-selected candidate's text, preserving exact characters and line breaks.
+Use only the supplied national candidate IDs. The software binds each selected ID
+ to its exact original provision text. Do not retype, translate or paraphrase a quote.
+Select an ID only if the candidate's actual legal text supports the reasoning.
 Select the smallest sufficient set; do not include unrelated neighbouring points.
 Include conflicting provisions when materially relevant.
 If an implementing measure is merely authorised, do not assume its contents.
@@ -331,7 +332,7 @@ of a deferred obligation needs evidence of the deferred national application.
 Reasons must be concrete and short in the requested comment_language.
 Return only JSON:
 {"assessments":[{"id":"R1","outcome":"covered|partial|absent|not_applicable|unresolved",
-"evidence":[{"id":"D1U1","quote":"exact national source substring"}],
+"evidence":[{"id":"D1U1"}],
 "timing":"pre_accession|from_accession|membership_only|not_relevant|uncertain",
 "na_basis":"","reason":"specific legal reasoning"}],"complete":true,"issue":""}.
 Return exactly one assessment for every requirement ID. No row-level F/P/N/N/A
@@ -419,7 +420,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
             correction=""
             for attempt in range(2):
                 try:
-                    payload=call(original if not attempt else original+"\nThe previous response failed validation: "+correction+". Return the exact requested JSON and literal source quotes.",data)
+                    payload=call(original if not attempt else original+"\nThe previous response failed validation: "+correction+". Follow the exact JSON schema in these instructions.",data)
                     # Validate before checkpointing; no unverified response is retained.
                     return validate(payload)
                 except (DecisionValidationError,json.JSONDecodeError) as exc:
@@ -461,7 +462,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
         rules=ASSESSMENT_RULES if screen_complete else ASSESSMENT_RULES+"\nThis is targeted evidence mapping, not a full-corpus negative search. Assess supported positive coverage; if a requirement is missing or conflicts might change it, use unresolved, not absent or partial. Cite precise evidence even for unresolved requirements."
         stage="assessment"
         first,fc,fi=checked_call(rules,context,lambda p:parse_assessments(p,requirements,
-                                      selected,allow_gap=allow_gap,language=language))
+                                      selected,allow_gap=allow_gap,language=language,allow_source_ids=True))
         if audit is not None:
             audit["initial"]={"assessments":[asdict(a) for a in first],"complete":fc,"issue":fi}
         # Critical review re-examines the same source and requirement list.
@@ -475,7 +476,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
             "initial assessment. Reject unsupported conclusions and redundant evidence. "
             "Look especially for omitted legal elements, deadlines, conditions, exceptions, "
             "institutional responsibilities and conflicts.",review_context,
-            lambda p:parse_assessments(p,requirements,selected,allow_gap=allow_gap,language=language))
+            lambda p:parse_assessments(p,requirements,selected,allow_gap=allow_gap,language=language,allow_source_ids=True))
         if audit is not None:
             audit["review"]={"assessments":[asdict(a) for a in second],"complete":sc,"issue":si}
         decision=reconcile(first,second,first_complete=fc,review_complete=sc,
