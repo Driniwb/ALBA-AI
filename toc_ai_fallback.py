@@ -106,6 +106,9 @@ class TextFallback:
         self._counts={"Cloudflare":0,"Gemini":0}
     def provider_used(self):
         return getattr(self._local,"provider","")
+    @property
+    def backup_configured(self):
+        return bool(self._gemini_key)
     def snapshot(self):
         with self._lock:
             return {"provider_requests":dict(self._counts),"cloudflare_error":self._reason,
@@ -173,9 +176,9 @@ def service_message(error,language="sq"):
     if language=="en":
         return f"{error.provider}: {error.code}. Completed work remains in this session."
     if error.provider=="Cloudflare" and error.code=="3036":
-        return "Cloudflare: kuota ditore është konsumuar (3036). Puna e përfunduar ruhet në këtë sesion."
+        return "Cloudflare: kuota ditore është konsumuar (3036). Konfiguro GEMINI_API_KEY për modelin rezervë. Puna e përfunduar ruhet në këtë sesion."
     if error.provider=="Cloudflare" and error.code=="3040":
-        return "Cloudflare: kapaciteti është përkohësisht i zënë (3040). Puna e përfunduar ruhet në këtë sesion."
+        return "Cloudflare: kapaciteti është përkohësisht i zënë (3040). Konfiguro GEMINI_API_KEY për modelin rezervë. Puna e përfunduar ruhet në këtë sesion."
     return f"{error.provider}: {error.code}. Puna e përfunduar ruhet në këtë sesion."
 
 
@@ -197,3 +200,15 @@ def session_transport(state,secrets):
         state["toc_ai_transport"]=TextFallback(key,model=model)
         state["toc_ai_transport_identity"]=identity
     return state["toc_ai_transport"]
+
+
+def provider_caption(router,language="sq"):
+    stats=router.snapshot()
+    if stats["provider_requests"]["Gemini"]:
+        return ("Gemini backup used in this session." if language=="en" else
+                "Gemini është përdorur si model rezervë në këtë sesion.")
+    if router.backup_configured:
+        return ("Gemini backup configured (live access not yet verified)." if language=="en" else
+                "Gemini rezervë i konfiguruar (aksesi real ende i paverifikuar).")
+    return ("Gemini backup not configured: add GEMINI_API_KEY in Streamlit Secrets." if language=="en" else
+            "Gemini rezervë i pakonfiguruar: shto GEMINI_API_KEY në Streamlit Secrets.")
