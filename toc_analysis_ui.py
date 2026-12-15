@@ -197,8 +197,26 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                 for i,(name,data,act,_) in enumerate(descriptors,1):
                     evidence.extend(national_evidence(name,data,act,i))
             st.session_state["toc_legal_evidence"]=evidence
-        except (ValueError,AssertionError):
-            st.error("Një akt kombëtar nuk mund të strukturohet. Kontrolloni tekstin, nenet ose anekset.")
+        except (ValueError,AssertionError) as exc:
+            # Safe diagnostics: no raw exception, file contents or credentials.
+            reason=str(exc)
+            if "Ambiguous repeated letter point" in reason:
+                detail="Numërtimi i shkronjave përsëritet brenda një pike."
+            elif "Too many legal units" in reason:
+                detail="Numri i njësive tejkalon kufirin teknik të parser-it."
+            elif "character limit" in reason:
+                detail="Teksti tejkalon kufirin e karaktereve."
+            elif "referenca të përsëritura" in reason:
+                detail="Referencat e dispozitave nuk janë unike."
+            elif "contiguous" in reason or "Segmentation" in reason or "omitted source" in reason:
+                detail="Kontrolli i ruajtjes së tekstit burimor nuk kaloi."
+            elif "figura" in reason or "tabela komplekse" in reason or "numërtim automatik" in reason:
+                detail="Elementet grafike, tabelat ose numërtimi automatik kërkojnë verifikim manual."
+            elif "kontrollin e dokumentit publik" in reason:
+                detail="Kontrolli i dokumentit publik nuk kaloi."
+            else:
+                detail="Strukturimi i dispozitave nuk përfundoi."
+            st.error(f"Akti kombëtar {i}: {detail}")
             st.session_state["toc_legal_running"]=False
             if st.button("Provo përsëri",key="toc_retry_import"):
                 st.session_state["toc_legal_authorized"]=False
