@@ -4,18 +4,18 @@ import re
 import streamlit as st
 import importlib
 import toc_analysis
-if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 12:
+if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 13:
     toc_analysis = importlib.reload(toc_analysis)
 from toc_analysis import national_evidence, analyse_unit_structured, export_analysis, act_identity
 from toc_bilingual import evidence_languages, translate_selected, translate_labels
 from toc_retrieval import LegalIndex
 from toc_context import LegalTree
 from toc_progressive import PreparedCorpus
-from toc_performance import run_batch, BATCH_ROWS
+from toc_performance import run_batch, BATCH_ROWS, RequestMetrics
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 14
+UI_REVISION = 15
 
 def render_analysis_inputs():
     """Show national uploads before any EU import or translation can stop the page."""
@@ -118,7 +118,8 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         st.session_state["toc_legal_authorized"]=False
         for field in ("toc_legal_evidence","toc_legal_descriptors","toc_legal_metadata","toc_retrieval_index",
                       "toc_national_display","toc_national_labels","toc_national_languages","toc_pending_finding",
-                      "toc_prepared_corpus","toc_eu_tree","toc_row_checkpoints","toc_assessed_rows"):
+                      "toc_prepared_corpus","toc_eu_tree","toc_row_checkpoints","toc_assessed_rows",
+                      "toc_decision_audits","toc_request_metrics"):
             st.session_state.pop(field,None)
     if not st.session_state.get("toc_legal_authorized"):
         st.caption("By selecting Create ToC, you authorise analysis and, where needed, translation of these public legal texts by Cloudflare Workers AI."
@@ -217,6 +218,11 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             st.rerun()
     if pending and st.session_state["toc_legal_running"]:
         try:
+            metrics=st.session_state.get("toc_request_metrics")
+            if metrics is None:
+                metrics=RequestMetrics()
+                st.session_state["toc_request_metrics"]=metrics
+            audits=st.session_state.setdefault("toc_decision_audits",{})
             account=st.secrets.get("CLOUDFLARE_ACCOUNT_ID","")
             token=st.secrets.get("CLOUDFLARE_API_TOKEN","")
             if "toc_national_languages" not in st.session_state:
@@ -225,11 +231,11 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             label_cache=st.session_state.setdefault("toc_national_labels",{})
             display_cache=st.session_state.setdefault("toc_national_display",{})
             labels={(e.act,e.source):act_identity(e.act)[0] for e in evidence}
-            translate_labels(labels,label_cache,languages,target=output_language,account=account,token=token)
+            translate_labels(labels,label_cache,languages,target=output_language,account=account,token=token,post=metrics)
             if "toc_retrieval_index" not in st.session_state:
                 with st.spinner("Indexing legal provisions…" if en else "Po indeksohen dispozitat juridike…"):
                     index=LegalIndex(evidence).build_semantic(
-                        prepared.units,account=account,token=token)
+                        prepared.units,account=account,token=token,post=metrics)
                 st.session_state["toc_retrieval_index"]=index
             index=st.session_state["toc_retrieval_index"]
             if "toc_prepared_corpus" not in st.session_state:
@@ -245,17 +251,18 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                 if u.reference not in assessed:
                     context,context_complete=tree.context(u)
                     cache=checkpoints.setdefault(u.reference,{})
-                    jobs.append((u.reference,(u,context,context_complete,cache,
+                    audit=audits.setdefault(u.reference,{})
+                    jobs.append((u.reference,(u,context,context_complete,cache,audit,
                                               (translations or {}).get(u.reference,""))))
             # Workers only receive plain immutable inputs and their own
             # checkpoint dictionary. Streamlit state remains on the main thread.
             def analyse_job(job):
-                u,context,context_complete,cache,translated=job
+                u,context,context_complete,cache,audit,translated=job
                 return analyse_unit_structured(u,translated,
                     evidence,account=account,token=token,scope=scope,
                     corpus_confirmed=confirmed,language=output_language,eu_context=context,
                     retrieval_index=index,eu_act=prepared.title,context_complete=context_complete,
-                    prepared_corpus=corpus,stage_cache=cache)
+                    prepared_corpus=corpus,stage_cache=cache,audit=audit,post=metrics)
             failed=False
             for result in run_batch(jobs,analyse_job):
                 if result.error is not None:
@@ -271,7 +278,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                 finding=assessed[u.reference]
                 try:
                     translate_selected(evidence,finding.ids,display_cache,languages,
-                        target=output_language,account=account,token=token)
+                        target=output_language,account=account,token=token,trees=corpus.trees,post=metrics)
                 except Exception:
                     failed=True
                     continue
