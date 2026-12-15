@@ -7,7 +7,8 @@ The existing legal validators still process every returned model response.
 from dataclasses import dataclass
 from datetime import datetime,timezone,timedelta
 from threading import Lock,local
-from time import time
+from time import time,monotonic,sleep
+import hashlib
 from math import ceil,isfinite
 from zoneinfo import ZoneInfo
 import re
@@ -134,14 +135,46 @@ def gemini_text(data):
         raise ProviderUnavailable("Gemini","NO_COMPLETION")
     return text
 
+class GeminiPacer:
+    """One process, one credential/model: space actual request starts.
+
+    Serialise network calls as well as start times, so simultaneous Streamlit
+    sessions cannot create a burst. Other apps and processes are not covered.
+    """
+    def __init__(self,*,clock=monotonic,sleeper=sleep):
+        self._clock=clock
+        self._sleep=sleeper
+        self._lock=Lock()
+        self._last=None
+    def request(self,send):
+        with self._lock:
+            if self._last is not None:
+                remaining=5.2-(self._clock()-self._last)
+                while remaining>0:
+                    self._sleep(remaining)
+                    remaining=5.2-(self._clock()-self._last)
+            self._last=self._clock()
+            return send()
+
+_PACERS={}
+_PACERS_LOCK=Lock()
+
+def shared_gemini_pacer(key,model):
+    identity=hashlib.sha256((key+"\0"+model).encode()).hexdigest()
+    with _PACERS_LOCK:
+        if identity not in _PACERS:
+            _PACERS[identity]=GeminiPacer()
+        return _PACERS[identity]
+
 class TextFallback:
-    def __init__(self,gemini_key="",*,model=GEMINI_MODEL,post=None,clock=time):
+    def __init__(self,gemini_key="",*,model=GEMINI_MODEL,post=None,clock=time,pacer=None):
         if not re.fullmatch(r"gemini-[a-z0-9][a-z0-9.-]{0,79}",model):
             raise ValueError("Invalid Gemini model configuration.")
         self._gemini_key=gemini_key.strip()
         self.model=model
         self._post=post or requests.post
         self._clock=clock
+        self._pacer=pacer
         self._lock=Lock()
         self._local=local()
         self._until=0.0
@@ -180,10 +213,15 @@ class TextFallback:
         import json
         if scan_text_fields(json.dumps(data,ensure_ascii=False),public_legal=True).blocked:
             raise ValueError("Public legal content screening failed.")
-        try:
-            response=self._request("Gemini",f"{GEMINI_ROOT}/{self.model}:generateContent",
+        def send():
+            with self._lock:
+                if self._clock()<self._gemini_until:
+                    raise ProviderUnavailable("Gemini",self._gemini_reason)
+            return self._request("Gemini",f"{GEMINI_ROOT}/{self.model}:generateContent",
                 headers={"x-goog-api-key":self._gemini_key,"Content-Type":"application/json"},
                 json=data,timeout=timeout,allow_redirects=False)
+        try:
+            response=self._pacer.request(send) if self._pacer is not None else send()
         except requests.exceptions.RequestException:
             raise ProviderUnavailable("Gemini","NETWORK") from None
         if response.status_code==429:
@@ -253,10 +291,10 @@ def session_transport(state,secrets):
     key=secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
     model=secret("GEMINI_MODEL") or GEMINI_MODEL
     # A digest only, never expose credentials or store them in diagnostics.
-    identity=hashlib.sha256(("v2\0"+model+"\0"+key+"\0"+secret("CLOUDFLARE_ACCOUNT_ID")+"\0"+
+    identity=hashlib.sha256(("v3\0"+model+"\0"+key+"\0"+secret("CLOUDFLARE_ACCOUNT_ID")+"\0"+
                              secret("CLOUDFLARE_API_TOKEN")).encode()).hexdigest()
     if state.get("toc_ai_transport_identity")!=identity or "toc_ai_transport" not in state:
-        state["toc_ai_transport"]=TextFallback(key,model=model)
+        state["toc_ai_transport"]=TextFallback(key,model=model,pacer=shared_gemini_pacer(key,model) if key else None)
         state["toc_ai_transport_identity"]=identity
     return state["toc_ai_transport"]
 
