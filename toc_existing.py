@@ -78,3 +78,20 @@ def import_existing_toc(filename,data,language,*,allow_replace=False):
         filename=filename,title=title,language=language,units=tuple(units),
         pictures={},warnings=("Existing user-supplied ToC; authentic act and translation not independently verified.",))
     return prepared
+
+
+def require_preserved_cells(original,result):
+    """Assert the original EU cell XML, headings and table grid are untouched."""
+    from lxml import etree
+    a=Document(BytesIO(original));b=Document(BytesIO(result))
+    x=a.tables[0];y=b.tables[0]
+    def xml(node):
+        return etree.tostring(node,method="c14n")
+    if xml(x._tbl.tblGrid)!=xml(y._tbl.tblGrid):
+        raise AssertionError("Existing ToC grid changed.")
+    for i in range(len(x.rows)):
+        for j in (0,1):
+            if xml(x.rows[i].cells[j]._tc)!=xml(y.rows[i].cells[j]._tc):
+                raise AssertionError("Existing EU cell formatting or content changed.")
+    if [p.text for p in a.paragraphs]!=[p.text for p in b.paragraphs[:len(a.paragraphs)]]:
+        raise AssertionError("Existing document paragraphs changed.")
