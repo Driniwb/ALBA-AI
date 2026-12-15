@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 10
+ANALYSIS_REVISION = 11
 
 @dataclass(frozen=True)
 class Evidence:
@@ -447,7 +447,9 @@ def _write_cell(cell, value, *, size=9):
             run.font.size=Pt(size)
 
 def export_analysis(blank_word,units,findings,evidence,*,scope,language,
-                    display_texts=None,display_labels=None,source_languages=None):
+                    display_texts=None,display_labels=None,source_languages=None,strict_validation=False):
+    from toc_validator import require_findings, require_word_integrity
+    require_findings(units,findings,evidence,language=language,strict=strict_validation)
     doc=Document(BytesIO(blank_word))
     table=doc.tables[0]
     if len(table.columns)!=7 or len(table.rows)!=len(units)+3:
@@ -566,10 +568,5 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
     out=BytesIO()
     doc.save(out)
     result=out.getvalue()
-    check=Document(BytesIO(result)).tables[0]
-    for i,values in enumerate(expected,3):
-        if check.rows[i].cells[0].text!=display_reference(units[i-3].reference):
-            raise AssertionError("EU reference changed unexpectedly.")
-        if [check.rows[i].cells[j].text for j in range(2,7)]!=values:
-            raise AssertionError("National source text changed during export.")
+    require_word_integrity(result,blank_word,units,expected,display_reference)
     return result
