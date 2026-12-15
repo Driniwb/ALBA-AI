@@ -12,6 +12,8 @@ from toc_workflow import localised_reference
 from toc_validator import picture_fingerprints
 from toc_benchmark import suggest_crosswalk
 from toc_performance import RequestMetrics
+from toc_progressive import compact_screening_payload,progressive_candidates
+import json
 
 class StabilisationTwoTests(unittest.TestCase):
     def test_number_swap_is_detected(self):
@@ -63,5 +65,28 @@ class StabilisationTwoTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):m("url")
         self.assertEqual(m.snapshot()["requests"],3)
         self.assertEqual(m.snapshot()["errors"],2)
+
+    def test_shared_parent_payload_preserves_each_link_and_text(self):
+        p={"id":"D1U1","reference":"1","text":"Parent rule "*200}
+        rows=[{"id":"D1U"+str(i),"act":"Law","reference":"1."+str(i),
+               "text":"Child rule","parent_context":[p]} for i in range(2,12)]
+        x=compact_screening_payload(rows)
+        self.assertEqual(x["screening_parent_context"],[p])
+        self.assertEqual([r["parent_ids"] for r in x["screening_candidates"]],[[p["id"]]]*10)
+        self.assertEqual([r["text"] for r in x["screening_candidates"]],["Child rule"]*10)
+        self.assertLess(len(json.dumps(x)),len(json.dumps(rows)))
+
+    def test_audit_accounts_for_all_uploaded_evidence(self):
+        evidence=[Evidence(f"D1U{i}","Law",str(i),"National rule "+str(i),"a.pdf") for i in range(1,65)]
+        audit={}
+        def call(rules,data):
+            return {"screened":[{"id":r["id"],"relevant":False,"quote":""}
+                                for r in data["screening_candidates"]]}
+        _,complete,_=progressive_candidates(evidence[:40],evidence,{},[],call,audit=audit)
+        self.assertTrue(complete)
+        seen=set(audit["initial_candidate_ids"])
+        for batch in audit["screening_batches"]:
+            seen.update(batch["examined_ids"])
+        self.assertEqual(seen,{e.id for e in evidence})
 
 if __name__=="__main__":unittest.main()
