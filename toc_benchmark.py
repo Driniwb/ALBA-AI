@@ -101,13 +101,38 @@ def compare(reference,generated,crosswalk):
             "status_differences":differences,
             "limitations":"Agreement with the supplied expert reference, not independent legal correctness. Evidence metrics cover reviewed evidence pairs only. Unmatched rows require manual alignment; no automatic split/merge scoring."}
 
+def suggest_crosswalk(reference,generated):
+    """Suggest unique exact-text matches only; never approve legal scope.
+
+    Duplicate text, differing language, and split/merge cases remain for review.
+    No similarity-based match is silently scored.
+    """
+    def normalise(value):
+        return " ".join(value.split())
+    def index(rows):
+        result={}
+        for r in rows:
+            key=normalise(r.get("eu_text",""))
+            if key: result.setdefault(key,[]).append(r["row"])
+        return result
+    a=index(reference["rows"]);b=index(generated["rows"])
+    pairs=[{"expert_row":a[k][0],"generated_row":b[k][0]} for k in a
+           if len(a[k])==1 and len(b.get(k,[]))==1]
+    return {"reference_sha256":reference["sha256"],"generated_sha256":generated["sha256"],
+            "same_legal_scope_and_versions_confirmed":False,"row_pairs_reviewed":False,
+            "pairs":sorted(pairs,key=lambda p:p["expert_row"]),
+            "unmatched_expert_rows":[r["row"] for r in reference["rows"] if r["row"] not in {p["expert_row"] for p in pairs}],
+            "unmatched_generated_rows":[r["row"] for r in generated["rows"] if r["row"] not in {p["generated_row"] for p in pairs}]}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="command",required=True)
     inv=sub.add_parser("inventory");inv.add_argument("file")
+    suggest=sub.add_parser("suggest");suggest.add_argument("reference");suggest.add_argument("generated")
     comp=sub.add_parser("compare");comp.add_argument("reference");comp.add_argument("generated");comp.add_argument("crosswalk")
     args=p.parse_args()
     if args.command=="inventory":result=inventory(args.file)
+    elif args.command=="suggest":result=suggest_crosswalk(inventory(args.reference),inventory(args.generated))
     else:result=compare(inventory(args.reference),inventory(args.generated),json.loads(Path(args.crosswalk).read_text(encoding="utf-8")))
     print(json.dumps(result,ensure_ascii=False,indent=2))
 if __name__=="__main__":main()
