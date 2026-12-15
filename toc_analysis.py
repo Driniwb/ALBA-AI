@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 15
+ANALYSIS_REVISION = 16
 
 @dataclass(frozen=True)
 class Evidence:
@@ -339,6 +339,30 @@ status; software derives it. complete means the requirement list is sufficient
 and faithful to eu_source, not that all national legislation is available.
 If complete=false, give a concrete issue. No claims of Commission approval."""
 
+def validation_error_label(exc):
+    """Only fixed validator categories, never raw model output."""
+    from toc_legal_rules import DecisionValidationError
+    if isinstance(exc,json.JSONDecodeError):
+        return "invalid JSON"
+    if isinstance(exc,DecisionValidationError):
+        message=str(exc)
+        categories=(
+            ("Quote is not present","source quote mismatch"),
+            ("schema","invalid response schema"),
+            ("fields","invalid response fields"),
+            ("requirement","invalid requirement structure"),
+            ("evidence ID","unknown or repeated evidence ID"),
+            ("evidence","invalid evidence structure"),
+            ("decision text","missing or excessive decision text"),
+            ("timing","invalid legal timing"),
+            ("N/A","invalid applicability basis"),
+            ("completeness","invalid completeness indicator"),
+        )
+        for needle,label in categories:
+            if needle.casefold() in message.casefold():
+                return label
+    return "response validation failed"
+
 def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                             corpus_confirmed=False,language="sq",post=None,
                             eu_context="",retrieval_index=None,eu_act="",context_complete=True,
@@ -389,14 +413,20 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
             if provider:
                 audit.setdefault("providers_used",[]).append(provider)
         return result
+    stage="extraction"
     def checked_call(rules,data,validate):
         def retry_call(original,data):
+            correction=""
             for attempt in range(2):
                 try:
-                    payload=call(original if not attempt else original+"\nThe previous response failed schema/source validation. Return the exact requested JSON and literal source quotes.",data)
+                    payload=call(original if not attempt else original+"\nThe previous response failed validation: "+correction+". Return the exact requested JSON and literal source quotes.",data)
                     # Validate before checkpointing; no unverified response is retained.
                     return validate(payload)
-                except (DecisionValidationError,json.JSONDecodeError):
+                except (DecisionValidationError,json.JSONDecodeError) as exc:
+                    correction=validation_error_label(exc)
+                    if audit is not None:
+                        audit["validation_stage"]=stage
+                        audit["validation_error"]=correction
                     if attempt: raise
         return validated_stage(stage_cache,rules,data,retry_call,lambda result:result)
     if audit is not None:
@@ -405,6 +435,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
         requirements=checked_call(EXTRACTION_RULES,base,lambda p:parse_requirements(p,unit.text))
         req_rows=[asdict(req) for req in requirements]
         if audit is not None: audit["requirements"]=req_rows
+        stage="screening"
         if exhaustive:
             selected,screen_complete,limit=progressive_candidates(selected,evidence,base,req_rows,call,prepared=corpus,checked_call=checked_call,audit=audit)
         else:
@@ -426,6 +457,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                  "user_confirms_relevant_corpus":corpus_confirmed,
                  "candidates":[corpus.rows[e.id] for e in selected]}
         rules=ASSESSMENT_RULES if screen_complete else ASSESSMENT_RULES+"\nThis is targeted evidence mapping, not a full-corpus negative search. Assess supported positive coverage; if a requirement is missing or conflicts might change it, use unresolved, not absent or partial. Cite precise evidence even for unresolved requirements."
+        stage="assessment"
         first,fc,fi=checked_call(rules,context,lambda p:parse_assessments(p,requirements,
                                       selected,allow_gap=allow_gap,language=language))
         if audit is not None:
@@ -435,6 +467,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
         # It must not silently replace disputed findings with a positive status.
         review_context={**context,"initial_assessment_to_challenge":{
             "assessments":[asdict(a) for a in first],"complete":fc,"issue":fi}}
+        stage="review"
         second,sc,si=checked_call(rules+
             "\nAct as a critical reviewer. Reassess independently, then challenge the "
             "initial assessment. Reject unsupported conclusions and redundant evidence. "
@@ -452,6 +485,8 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
             return unresolved("Vlerësimi kërkon kontroll të përmbajtjes.",
                               "Assessment content requires review.")
         if audit is not None:
+            audit.pop("validation_stage",None)
+            audit.pop("validation_error",None)
             audit.update(status=decision.status,selected_ids=list(decision.ids),comment=decision.comment,
                          reconciled=[asdict(a) for a in decision.assessments])
         return Finding(decision.ids,decision.status,decision.comment,decision.assessments)
