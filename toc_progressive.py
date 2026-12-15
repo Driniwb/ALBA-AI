@@ -74,7 +74,7 @@ def _validated_screen(payload,rows):
             raise DecisionValidationError("Unexpected screening quotation")
     return hits
 
-def progressive_candidates(initial,evidence,base,requirements,call,*,prepared=None,checked_call=None):
+def progressive_candidates(initial,evidence,base,requirements,call,*,prepared=None,checked_call=None,audit=None):
     """Return selected evidence, complete-screen flag, and a safe limitation.
     If the bounded process cannot examine the full upload or retain all hits,
     do not claim a conclusive assessment from the reduced context.
@@ -87,6 +87,9 @@ def progressive_candidates(initial,evidence,base,requirements,call,*,prepared=No
     rows=prepared.rows
     costs=prepared.costs
     chosen={};size=0
+    if audit is not None:
+        audit["screening_batches"]=[]
+        audit["initial_candidate_ids"]=[]
     def add(e):
         nonlocal size
         if e.id in chosen:
@@ -98,10 +101,14 @@ def progressive_candidates(initial,evidence,base,requirements,call,*,prepared=No
         return True
     # For a small corpus, include everything and avoid unnecessary AI screening.
     if len(evidence)<=MAX_CANDIDATES and sum(costs.values())<=MAX_CONTEXT:
+        if audit is not None:
+            audit["initial_candidate_ids"]=list(by_id)
         return list(evidence),True,""
     # Reserve space for complementary/contradictory provisions found later.
     for e in initial[:INITIAL_CANDIDATES]:
         add(e)
+    if audit is not None:
+        audit["initial_candidate_ids"]=list(chosen)
     rest=[e for e in evidence if e.id not in chosen]
     batches=[];batch=[];used=0
     for e in rest:
@@ -120,6 +127,8 @@ def progressive_candidates(initial,evidence,base,requirements,call,*,prepared=No
             hits=_validated_screen(call(SCREEN_RULES,data),batch)
         else:
             hits=checked_call(SCREEN_RULES,data,lambda p:_validated_screen(p,batch))
+        if audit is not None:
+            audit["screening_batches"].append({"examined_ids":[r["id"] for r in batch],"retained_ids":list(hits)})
         for eid in hits:
             if not add(by_id[eid]):
                 return list(chosen.values()),False,"context_limit"
