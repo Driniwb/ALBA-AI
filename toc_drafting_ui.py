@@ -4,6 +4,7 @@ from toc_legislative_drafting import collect_gaps,draft_row,DRAFT_REVISION
 from toc_drafting_report import export_drafting_report
 from toc_context import LegalTree
 from toc_performance import RequestMetrics
+from toc_ai_fallback import session_transport,service_message
 
 def render_drafting(prepared,findings,evidence,audits,*,scope,confirmed,language,analysis_key):
     en=language=="en"
@@ -35,11 +36,11 @@ def render_drafting(prepared,findings,evidence,audits,*,scope,confirmed,language
     pending=[u for u in prepared.units if u.reference in groups and u.reference not in state["results"]]
     if pending:
         if state["error"]:
-            st.error("Drafting interrupted. Completed proposals are retained." if en else
-                     "Hartimi u ndërpre. Propozimet e përfunduara ruhen.")
+            st.error(state.get("last_error") or ("Drafting interrupted. Completed proposals are retained." if en else
+                     "Hartimi u ndërpre. Propozimet e përfunduara ruhen."))
         if not state["running"]:
-            st.caption("Creating proposals sends the relevant public legal texts to the existing AI service. Expert review is required."
-                       if en else "Hartimi përdor tekstet juridike publike me shërbimin ekzistues AI. Kërkohet kontroll i ekspertit.")
+            st.caption("Creating proposals sends public legal texts to Cloudflare Workers AI or, if configured, Google Gemini as fallback. Expert review is required."
+                       if en else "Hartimi përdor tekstet juridike publike me Cloudflare Workers AI ose, kur është konfiguruar, Google Gemini si alternativë. Kërkohet kontroll i ekspertit.")
             label=("Resume drafting" if state["results"] else "Create legislative proposals") if en else (
                    "Vazhdo hartimin" if state["results"] else "Krijo propozimet ligjore")
             if st.button(label,key="toc_start_drafting",type="secondary"):
@@ -53,15 +54,16 @@ def render_drafting(prepared,findings,evidence,audits,*,scope,confirmed,language
                 if not complete:
                     raise ValueError("Essential legal context exceeds limit.")
                 if "metrics" not in state:
-                    state["metrics"]=RequestMetrics()
+                    state["metrics"]=RequestMetrics(post=session_transport(st.session_state,st.secrets))
                 with st.spinner("Drafting and reviewing…" if en else "Po hartohen dhe kontrollohen propozimet…"):
                     result=draft_row(u,groups[u.reference],findings[u.reference],evidence,
                         audits[u.reference],eu_title=prepared.title,scope=scope,
                         account=st.secrets.get("CLOUDFLARE_ACCOUNT_ID",""),
                         token=st.secrets.get("CLOUDFLARE_API_TOKEN",""),context=context,post=state["metrics"])
                 state["results"][u.reference]=result
-            except Exception:
+            except Exception as exc:
                 state["running"]=False;state["error"]=True
+                state["last_error"]=service_message(exc,language)
             st.rerun()
     else:
         state["running"]=False
