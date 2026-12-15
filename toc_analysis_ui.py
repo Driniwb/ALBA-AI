@@ -76,11 +76,11 @@ def national_reference_from_text(text):
 
 
 def _local_reference(filename, data):
-    checked=screen_upload(filename,data,public_legal=True,max_chars=240000)
+    checked=screen_upload(filename,data,public_legal=True,max_chars=400000)
     if checked.blocked:
         return "",upload_block_message(checked.reason)
     try:
-        return national_reference_from_text(extract_document(filename,data).text),""
+        return national_reference_from_text(extract_document(filename,data,max_chars=400000).text),""
     except (ValueError,AssertionError):
         return "","Dokumenti nuk mund të lexohet. Kontrolloni formatin e skedarit."
 
