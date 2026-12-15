@@ -16,11 +16,11 @@ from toc_ai_fallback import session_transport, service_message
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 17
+UI_REVISION = 18
 
-def render_analysis_inputs():
+def render_analysis_inputs(*,force=False):
     """Show national uploads before any EU import or translation can stop the page."""
-    full = st.toggle("Full ToC Analysis — analizë e plotë juridike",
+    full = force or st.toggle("Full ToC Analysis — analizë e plotë juridike",
         value=False,key="toc_full_mode")
     if not full:
         st.session_state["toc_legal_running"]=False
@@ -85,11 +85,11 @@ def _local_reference(filename, data):
         return "","Dokumenti nuk mund të lexohet. Kontrolloni formatin e skedarit."
 
 
-def render_analysis(prepared, blank_word, translations, output_language, *, scope, files):
+def render_analysis(prepared, blank_word, translations, output_language, *, scope, files, preserve_existing=False):
     if scope is None:
         return
     en = output_language == "en"
-    create_label = "Create ToC" if en else "Krijo ToC"
+    create_label = ("Analyse existing ToC" if en else "Analizo tabelën ekzistuese") if preserve_existing else ("Create ToC" if en else "Krijo ToC")
     st.subheader("Concordance analysis" if en else "Analiza e përputhshmërisë")
     if not files:
         st.session_state["toc_legal_running"]=False
@@ -103,7 +103,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
     uploads=[(file.name,file.getvalue()) for file in files]
     fingerprints=[(name,hashlib.sha256(data).hexdigest()) for name,data in uploads]
     input_key=hashlib.sha256(repr((UI_REVISION,prepared.source_id,scope,output_language,
-                                 fingerprints)).encode()).hexdigest()
+                                 fingerprints,preserve_existing)).encode()).hexdigest()
     confirmed=st.checkbox(
         "The uploaded acts cover all relevant national legislation"
         if en else "Aktet e ngarkuara mbulojnë të gjithë legjislacionin kombëtar relevant",
@@ -307,7 +307,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             word=export_analysis(blank_word,prepared.units,findings,evidence,scope=scope,language=output_language,
                 display_texts=st.session_state.get("toc_national_display",{}),
                 display_labels=st.session_state.get("toc_national_labels",{}),
-                source_languages=st.session_state.get("toc_national_languages",{}),strict_validation=True)
+                source_languages=st.session_state.get("toc_national_languages",{}),strict_validation=True,preserve_existing=preserve_existing)
         except (ValueError,AssertionError):
             st.error("Eksporti u bllokua nga kontrolli i integritetit.")
             return
