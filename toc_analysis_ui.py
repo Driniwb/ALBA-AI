@@ -4,19 +4,20 @@ import re
 import streamlit as st
 import importlib
 import toc_analysis
-if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 14:
+if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 15:
     toc_analysis = importlib.reload(toc_analysis)
 from toc_analysis import national_evidence, analyse_unit_structured, export_analysis, act_identity
 from toc_bilingual import evidence_languages, translate_selected, translate_labels
 from toc_retrieval import LegalIndex
 from toc_context import LegalTree
 from toc_progressive import PreparedCorpus
+from toc_article_map import ArticleMap
 from toc_performance import run_batch, BATCH_ROWS, RequestMetrics
 from toc_ai_fallback import session_transport, service_message
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 18
+UI_REVISION = 19
 
 def render_analysis_inputs(*,force=False):
     """Show national uploads before any EU import or translation can stop the page."""
@@ -119,7 +120,16 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         key="toc_corpus_v4_"+input_key[:20],
         help="Optional. Missing evidence is not automatically a legal gap."
         if en else "Opsionale. Mungesa e evidencës nuk nënkupton automatikisht mangësi juridike.")
-    key=hashlib.sha256(repr((input_key,confirmed)).encode()).hexdigest()
+    exhaustive=False
+    if confirmed:
+        exhaustive=st.checkbox("Full-corpus screening for gap findings (more AI requests)" if en else
+            "Shqyrtim i plotë i kuadrit për klasifikimet P/N (më shumë kërkesa AI)",
+            value=False,key="toc_exhaustive_"+input_key[:20])
+    st.caption(("Full screening examines every uploaded provision per EU unit." if en else
+                "Shqyrtimi i plotë kontrollon çdo dispozitë të ngarkuar për çdo njësi të BE-së.") if exhaustive else
+               ("Targeted analysis: local article mapping, evidence-based assessment and review. Unconfirmed gaps remain unresolved." if en else
+                "Analizë e orientuar: kërkim lokal sipas nenit, vlerësim mbi evidencën dhe kontroll juridik. Boshllëqet e pakonfirmuara mbeten për verifikim."))
+    key=hashlib.sha256(repr((input_key,confirmed,exhaustive)).encode()).hexdigest()
     if st.session_state.get("toc_legal_key")!=key:
         st.session_state["toc_legal_key"]=key
         st.session_state["toc_legal_results"]={}
@@ -129,7 +139,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         for field in ("toc_legal_evidence","toc_legal_descriptors","toc_legal_metadata","toc_retrieval_index",
                       "toc_national_display","toc_national_labels","toc_national_languages","toc_pending_finding",
                       "toc_prepared_corpus","toc_eu_tree","toc_row_checkpoints","toc_assessed_rows",
-                      "toc_decision_audits","toc_request_metrics","toc_drafting_state","toc_ai_last_error"):
+                      "toc_decision_audits","toc_request_metrics","toc_drafting_state","toc_ai_last_error","toc_article_map"):
             st.session_state.pop(field,None)
     if not st.session_state.get("toc_legal_authorized"):
         st.caption("By selecting Create ToC, you authorise analysis and, where needed, translation of these public legal texts by Cloudflare Workers AI or, if configured, Google Gemini as fallback. Public texts only."
@@ -229,6 +239,8 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
     pending=[u for u in prepared.units if u.reference not in findings]
     st.caption(f"{len(evidence)} national provisions identified." if en else f"{len(evidence)} njësi kombëtare të identifikuara.")
     st.progress(len(findings)/len(prepared.units),text=(f"Analysed {len(findings)} / {len(prepared.units)} EU provisions" if en else f"Analizuar {len(findings)} / {len(prepared.units)} njësi të BE-së"))
+    if st.session_state.get("toc_article_map") is not None:
+        st.caption(f"{len(st.session_state['toc_article_map'].groups)} grupe nenesh të indeksuara lokalisht; pa thirrje API për indeksimin.")
     retrieval=st.session_state.get("toc_retrieval_index")
     if retrieval is not None and retrieval.mode=="fallback":
         st.caption("Semantic search unavailable; using local legal search."
@@ -262,8 +274,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             translate_labels(labels,label_cache,languages,target=output_language,account=account,token=token,post=metrics)
             if "toc_retrieval_index" not in st.session_state:
                 with st.spinner("Indexing legal provisions…" if en else "Po indeksohen dispozitat juridike…"):
-                    index=LegalIndex(evidence).build_semantic(
-                        prepared.units,account=account,token=token,post=metrics)
+                    index=LegalIndex(evidence)
                 st.session_state["toc_retrieval_index"]=index
             index=st.session_state["toc_retrieval_index"]
             if "toc_prepared_corpus" not in st.session_state:
@@ -271,9 +282,12 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                 st.session_state["toc_eu_tree"]=LegalTree(prepared.units)
             corpus=st.session_state["toc_prepared_corpus"]
             tree=st.session_state["toc_eu_tree"]
+            if "toc_article_map" not in st.session_state:
+                st.session_state["toc_article_map"]=ArticleMap(prepared.units,evidence,translations,index=index,corpus=corpus)
+            article_map=st.session_state["toc_article_map"]
             checkpoints=st.session_state.setdefault("toc_row_checkpoints",{})
             assessed=st.session_state.setdefault("toc_assessed_rows",{})
-            batch=pending[:BATCH_ROWS]
+            batch=pending[:1]
             jobs=[]
             for u in batch:
                 if u.reference not in assessed:
@@ -290,9 +304,10 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                     evidence,account=account,token=token,scope=scope,
                     corpus_confirmed=confirmed,language=output_language,eu_context=context,
                     retrieval_index=index,eu_act=prepared.title,context_complete=context_complete,
-                    prepared_corpus=corpus,stage_cache=cache,audit=audit,post=metrics)
+                    prepared_corpus=corpus,stage_cache=cache,audit=audit,post=metrics,
+                    article_map=article_map,exhaustive=exhaustive)
             failed=False
-            for result in run_batch(jobs,analyse_job):
+            for result in run_batch(jobs,analyse_job,max_workers=1):
                 if result.error is not None:
                     failed=True
                     st.session_state["toc_ai_last_error"]=service_message(result.error,output_language)
