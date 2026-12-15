@@ -24,7 +24,7 @@ MAX_SECTIONS = 3000
 # heading in one line. Accept only heading-like separators, not prose such
 # as "Article 1 of Regulation ..." or references within recitals.
 ARTICLE_HEADING = re.compile(
-    r"^(?:Article|Neni)\s+\d+[a-z]?(?:\s*[–-]\s*\d+[a-z]?)?"
+    r"^(?:Article|Neni)\s+\d+[a-z]?(?:/\d+[a-z]?)?(?:\s*[–-]\s*\d+[a-z]?)?"
     r"\s*(?:\.|[–—:-]\s*[^\n]{1,110})?\s*$",
     flags=re.IGNORECASE,
 )
@@ -36,7 +36,7 @@ ANNEX_HEADING = re.compile(
 
 _PDF_SPLIT_HEADING = re.compile(
     r"(?im)^(?P<name>Article|Neni|ANNEX|ANEKSI|ANEKS|SHTOJCA)[ \t]*\n"
-    r"[ \t]*(?P<number>\d+[a-z]?|[IVXLCDM]+)[ \t]*(?=\n|$)"
+    r"[ \t]*(?P<number>\d+[a-z]?(?:/\d+[a-z]?)?|[IVXLCDM]+)[ \t]*(?=\n|$)"
 )
 
 
