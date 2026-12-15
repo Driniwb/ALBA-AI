@@ -18,6 +18,7 @@ from privacy_guard import screen_upload
 from toc_bilingual import translate_reviewed, TRANSLATION_REVISION
 from toc_context import LegalTree
 from toc_performance import RequestMetrics
+from toc_ai_fallback import session_transport, service_message
 from toc_builder import Provision
 from toc_quality import TocQualityError
 from privacy_guard import BLOCK_NOTICE, scan_text_fields
@@ -50,7 +51,7 @@ def _load_analysis_ui():
     module = importlib.import_module("toc_analysis_ui")
     def compatible(value):
         return (
-            getattr(value, "UI_REVISION", 0) >= 16
+            getattr(value, "UI_REVISION", 0) >= 17
             and callable(getattr(value, "render_analysis_inputs", None))
             and callable(getattr(value, "render_analysis", None))
             and {"scope", "files"}.issubset(
@@ -245,7 +246,7 @@ if not account_id or not api_token:
     st.error("Përkthimi AI nuk është i konfiguruar në ALBA.")
     st.stop()
 
-selected_translation = ("v6", TRANSLATION_REVISION, prepared.source_id, output_language)
+selected_translation = ("v7", TRANSLATION_REVISION, prepared.source_id, output_language)
 if st.session_state.get("toc_single_source_id") != selected_translation:
     st.session_state["toc_single_source_id"] = selected_translation
     st.session_state["toc_single_translations"] = {}
@@ -254,7 +255,7 @@ if st.session_state.get("toc_single_source_id") != selected_translation:
     st.session_state["toc_single_checks"] = {}
     st.session_state.pop("toc_eu_display_title",None)
     st.session_state["toc_translation_tree"]=LegalTree(prepared.units)
-    st.session_state["toc_eu_translation_metrics"]=RequestMetrics()
+    st.session_state["toc_eu_translation_metrics"]=RequestMetrics(post=session_transport(st.session_state,st.secrets))
 
 translations = st.session_state["toc_single_translations"]
 pending = [unit for unit in prepared.units if not translations.get(unit.reference, "").strip()]
@@ -268,6 +269,7 @@ if pending or not st.session_state.get("toc_eu_display_title"):
     if not st.session_state["toc_single_running"]:
         if st.session_state.get("toc_single_error"):
             st.error(st.session_state["toc_single_error"])
+        st.caption("Përkthimi i teksteve juridike publike përdor Cloudflare Workers AI dhe, kur është konfiguruar, Google Gemini si alternativë. Mos ngarko dokumente konfidenciale.")
         label = "Krijo ToC në Word" if not done else "Vazhdo konvertimin"
         if st.button(label, type="primary", use_container_width=True):
             st.session_state["toc_single_error"] = None
@@ -299,9 +301,7 @@ if pending or not st.session_state.get("toc_eu_display_title"):
                 except (ValueError, AssertionError) as exc:
                     st.session_state["toc_single_error"] = (
                         str(exc) if isinstance(exc, TocQualityError) else
-                        "U arrit kufiri i përkthimit në Cloudflare. "
-                        "Puna e përfunduar mbetet në këtë sesion."
-                        if "429" in str(exc) else friendly_error(exc, context="toc")
+                        service_message(exc) or friendly_error(exc, context="toc")
                     )
                     st.session_state["toc_single_running"] = False
                     break
