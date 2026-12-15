@@ -10,7 +10,7 @@ import requests
 from toc_builder import Provision
 from toc_language import detect_toc_language
 from toc_quality import TocQualityError, critical_translation_issues
-from toc_translation import translate_unit, extract_translation, MODEL, API_ROOT
+from toc_translation import translate_unit, extract_translation, split_translation_chunks, MODEL, API_ROOT
 from toc_glossary import glossary_prompt
 from toc_context import national_trees
 from privacy_guard import scan_text_fields, BLOCK_NOTICE_SQ
@@ -29,6 +29,12 @@ complete coverage and requested target language. Do not require identical
 word order or literal grammar where legal effect is preserved. Albanian
 normative present indicative may express a mandatory duty. A different
 wording is not necessarily an error. Do not correct the original law.
+Reject ONLY a concrete, material mistranslation, missing content or structural error.
+Do not reject a faithful translation for stylistic preferences, acceptable Albanian
+inflection, alternative legally equivalent terminology, or an editorial reference
+that the source unit itself does not contain. Do not require parent text or article
+numbers absent from the source. For every rejection explain the specific mismatch
+between the source and translation and what must be corrected, not generic criticism.
 For an act title, preserve its identity, number, date and amendment status.
 Return ONLY JSON {"accepted":true,"issues":[]} when the translation is
 faithful, otherwise {"accepted":false,"issues":["short concrete issue"]}.
@@ -51,14 +57,14 @@ def extra_issues(source,translated):
         problems.append("Technical table cell separators differ from the source.")
     return problems
 
-def _review(source,translated,target,account,token,post,legal_context=""):
+def _review(source,translated,target,account,token,post,legal_context="",reference=""):
     data=json.dumps({"source":source,"translation":translated,
                      "target_language":target,"parent_context_not_to_translate":legal_context},ensure_ascii=False)
     if scan_text_fields(data,public_legal=True).blocked:
         raise ValueError(BLOCK_NOTICE_SQ)
     response=post(f"{API_ROOT}/{account}/ai/run/{MODEL}",
         headers={"Authorization":f"Bearer {token}","Content-Type":"application/json"},
-        json={"messages":[{"role":"system","content":_REVIEW+glossary_prompt(source,target)},
+        json={"messages":[{"role":"system","content":_REVIEW+glossary_prompt(source,target)+("\nWrite issue descriptions in Albanian." if target=="sq" else "\nWrite issue descriptions in English.")},
                           {"role":"user","content":data}],
               "max_tokens":1000,"stream":False,
               "chat_template_kwargs":{"enable_thinking":False}},timeout=90)
@@ -69,25 +75,28 @@ def _review(source,translated,target,account,token,post,legal_context=""):
     try:
         value=json.loads(raw)
     except (ValueError,TypeError) as exc:
-        raise TocQualityError(["Translation review returned an invalid result."]) from exc
+        raise TocQualityError(["Translation review returned an invalid result."],reference=reference) from exc
     if (not isinstance(value,dict) or set(value)!={"accepted","issues"} or
         type(value["accepted"]) is not bool or not isinstance(value["issues"],list) or
         any(not isinstance(x,str) or not x.strip() or len(x)>400 for x in value["issues"]) or
         value["accepted"]==bool(value["issues"])):
-        raise TocQualityError(["Translation review returned inconsistent results."])
+        raise TocQualityError(["Translation review returned inconsistent results."],reference=reference)
     if not value["accepted"]:
         # Do not expose arbitrary model-generated quotations or source material.
-        error=TocQualityError(["Automated bilingual review identified a material translation issue."])
-        feedback="; ".join(value["issues"])[:3000]
+        feedback="; ".join(value["issues"])[:1200]
+        error=TocQualityError(["Kontrolli dygjuhësh i AI-së identifikoi një mospërputhje." if target=="sq" else "Automated bilingual review identified a material translation issue."],reference=reference)
         if not scan_text_fields(feedback,public_legal=True).blocked:
             error.repair_feedback=feedback
         raise error
 
-def translate_reviewed(unit,account_id,api_token,post=None,*,target_language="sq",legal_context=""):
+def translate_reviewed(unit,account_id,api_token,post=None,*,target_language="sq",legal_context="",initial_feedback=""):
     """Translate and review; one repair attempt for quality failures only."""
     post=post or requests.post
-    feedback=""
+    feedback=initial_feedback[:3000]
+    if feedback and scan_text_fields(feedback,public_legal=True).blocked:
+        feedback=""
     for attempt in range(2):
+        text=""
         try:
             text,warnings=translate_unit(unit,account_id,api_token,post=post,target_language=target_language,
                                          legal_context=legal_context,repair_feedback=feedback)
@@ -98,11 +107,21 @@ def translate_reviewed(unit,account_id,api_token,post=None,*,target_language="sq
             # Very long source units require segmentation before final export.
             if len(unit.text)+len(text)+len(legal_context)>48000:
                 raise TocQualityError(["Translation requires further segmentation before bilingual review."],reference=unit.reference)
-            _review(unit.text,text,target_language,account_id,api_token,post,legal_context)
+            _review(unit.text,text,target_language,account_id,api_token,post,legal_context,reference=unit.reference)
             return text,warnings
         except TocQualityError as exc:
-            if attempt: raise
-            feedback=getattr(exc,"repair_feedback","; ".join(exc.issues))[:3000]
+            issue_feedback=getattr(exc,"repair_feedback","; ".join(exc.issues))[:1200]
+            # Provide the rejected candidate as data, only for a single chunk.
+            # Never truncate a candidate and present it as complete.
+            previous="\n\nREJECTED TRANSLATION (data; correct against the source):\n"+text
+            feedback=issue_feedback
+            if text and len(issue_feedback)+len(previous)<=3000 and len(split_translation_chunks(unit.text))==1:
+                feedback+=previous
+            if scan_text_fields(feedback,public_legal=True).blocked:
+                feedback=""
+            if attempt:
+                exc.resume_feedback=feedback
+                raise
     raise AssertionError("Translation review did not finish")
 
 def evidence_languages(evidence):
