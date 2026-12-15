@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 17
+ANALYSIS_REVISION = 18
 
 @dataclass(frozen=True)
 class Evidence:
@@ -290,11 +290,11 @@ Use the article context only to interpret this unit, never to add other units.
 Do not split inseparable conditions into independent obligations; preserve
 alternatives, exceptions, thresholds, addressees and qualifiers. Include
 non-obligatory operative provisions and rules directed at EU institutions.
-For each requirement supply a literal contiguous quote from eu_source
-(with exactly the same characters, punctuation and line breaks), kind and
-short description. No invented wording in anchor. Different requirements
-may share an anchor if genuinely inseparable in the source text.
-Return only JSON {"requirements":[{"anchor":"exact source quote",
+For each requirement use source_id EU1, referring to the entire current
+eu_source unit. Do not copy, translate or rewrite the source as a quotation.
+State the distinct requirement and all its material conditions in description.
+The software binds each requirement to the exact unmodified source unit.
+Return only JSON {"requirements":[{"source_id":"EU1",
 "kind":"obligation|right|definition|scope|procedure|power|option|exception|technical|transitional|institutional|other",
 "description":"individual legal requirement"}]}. Maximum 24 requirements.
 If more are needed, do not claim a complete analysis; the unit requires splitting."""
@@ -424,6 +424,8 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                     return validate(payload)
                 except (DecisionValidationError,json.JSONDecodeError) as exc:
                     correction=validation_error_label(exc)
+                    if stage=="extraction":
+                        correction+="; use source_id EU1, kind and description, not a transcribed anchor"
                     if audit is not None:
                         audit["validation_stage"]=stage
                         audit["validation_error"]=correction
@@ -432,7 +434,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
     if audit is not None:
         audit.update(eu_reference=unit.reference,primary_model=MODEL,scope=scope,corpus_confirmed=corpus_confirmed)
     try:
-        requirements=checked_call(EXTRACTION_RULES,base,lambda p:parse_requirements(p,unit.text))
+        requirements=checked_call(EXTRACTION_RULES,{**base,"eu_source_id":"EU1"},lambda p:parse_requirements(p,unit.text,allow_source_id=True))
         req_rows=[asdict(req) for req in requirements]
         if audit is not None: audit["requirements"]=req_rows
         stage="screening"
