@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 12
+ANALYSIS_REVISION = 13
 
 @dataclass(frozen=True)
 class Evidence:
@@ -342,7 +342,7 @@ If complete=false, give a concrete issue. No claims of Commission approval."""
 def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                             corpus_confirmed=False,language="sq",post=None,
                             eu_context="",retrieval_index=None,eu_act="",context_complete=True,
-                            prepared_corpus=None,stage_cache=None):
+                            prepared_corpus=None,stage_cache=None,audit=None):
     from toc_legal_rules import (
         DecisionValidationError,parse_requirements,parse_assessments,reconcile,
     )
@@ -352,6 +352,8 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
     selected,complete=candidates_for(unit,translated_text,evidence,retrieval_index)
 
     def unresolved(sq,en):
+        if audit is not None:
+            audit.update(status="",limitation=en)
         return Finding((),"",sq if language=="sq" else en)
     if not context_complete:
         return unresolved("Konteksti juridik i dispozitës tejkalon kufirin e analizës.",
@@ -385,10 +387,15 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                 except (DecisionValidationError,json.JSONDecodeError):
                     if attempt: raise
         return validated_stage(stage_cache,rules,data,retry_call,lambda result:result)
+    if audit is not None:
+        audit.update(eu_reference=unit.reference,model=MODEL,scope=scope,corpus_confirmed=corpus_confirmed)
     try:
         requirements=checked_call(EXTRACTION_RULES,base,lambda p:parse_requirements(p,unit.text))
         req_rows=[asdict(req) for req in requirements]
+        if audit is not None: audit["requirements"]=req_rows
         selected,screen_complete,limit=progressive_candidates(selected,evidence,base,req_rows,call,prepared=corpus,checked_call=checked_call)
+        if audit is not None:
+            audit.update(screen_complete=screen_complete,screen_limit=limit,candidate_ids=[e.id for e in selected],uploaded_count=len(evidence))
         if not screen_complete:
             return unresolved("Shqyrtimi i kuadrit kombëtar nuk mund të përfundojë brenda kufijve të analizës.",
                               "Screening the uploaded national framework could not be completed within analysis limits.")
@@ -400,6 +407,8 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                  "candidates":[corpus.rows[e.id] for e in selected]}
         first,fc,fi=checked_call(ASSESSMENT_RULES,context,lambda p:parse_assessments(p,requirements,
                                       selected,allow_gap=allow_gap,language=language))
+        if audit is not None:
+            audit["initial"]={"assessments":[asdict(a) for a in first],"complete":fc,"issue":fi}
         # Critical review re-examines the same source and requirement list.
         # It can identify omitted requirements or prune irrelevant evidence.
         # It must not silently replace disputed findings with a positive status.
@@ -411,6 +420,8 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
             "Look especially for omitted legal elements, deadlines, conditions, exceptions, "
             "institutional responsibilities and conflicts.",review_context,
             lambda p:parse_assessments(p,requirements,selected,allow_gap=allow_gap,language=language))
+        if audit is not None:
+            audit["review"]={"assessments":[asdict(a) for a in second],"complete":sc,"issue":si}
         decision=reconcile(first,second,first_complete=fc,review_complete=sc,
                            first_issue=fi,review_issue=si,language=language)
         # Validate all generated explanatory text before displaying it or
@@ -419,6 +430,9 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                             *[r.description for r in requirements],public_legal=True).blocked:
             return unresolved("Vlerësimi kërkon kontroll të përmbajtjes.",
                               "Assessment content requires review.")
+        if audit is not None:
+            audit.update(status=decision.status,selected_ids=list(decision.ids),comment=decision.comment,
+                         reconciled=[asdict(a) for a in decision.assessments])
         return Finding(decision.ids,decision.status,decision.comment,decision.assessments)
     except (DecisionValidationError,json.JSONDecodeError):
         # Invalid model output cannot become a legal conclusion. Continue with
@@ -426,9 +440,12 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
         return unresolved("Vlerësimi nuk kaloi kontrollin e kërkesave dhe evidencës.",
                           "The assessment did not pass requirement and evidence validation.")
 
-def display_reference(reference):
+def display_reference(reference,language=None):
     """Numeric article references only; retain annex identifiers."""
     ref=reference.strip()
+    if language is not None:
+        from toc_workflow import localised_reference
+        ref=localised_reference(ref,language)
     ref=re.sub(r"(?i)^(?:Article|Neni)\s+(?=\d)", "", ref)
     return ref
 
@@ -499,7 +516,7 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
     unresolved=("Kërkon verifikim juridik." if language=="sq" else "Legal verification required.")
     for i,unit in enumerate(units,3):
         row=table.rows[i]
-        _write_cell(row.cells[0],display_reference(unit.reference))
+        _write_cell(row.cells[0],display_reference(unit.reference,language if bilingual else None))
         f=findings.get(unit.reference)
         if f is None:
             # Not yet analysed is distinct from an analysed, unresolved unit.
@@ -516,7 +533,7 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
             # Separate different acts by a blank line in all three columns;
             # multiple provisions in the same act need only one act label.
             values=["\n\n".join(act_codes[k] for k in groups) or empty,
-                    "\n\n".join("; ".join(dict.fromkeys(display_reference(e.reference) for e in items))
+                    "\n\n".join("; ".join(dict.fromkeys(display_reference(e.reference,language if bilingual else None) for e in items))
                                  for items in groups.values()) or empty,
                     "\n\n".join("\n\n".join(display_texts[e.id] if bilingual else e.text for e in items) for items in groups.values()) or empty,
                     f.status,f.comment if f.status else (f.comment or unresolved)]
@@ -575,5 +592,5 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
     out=BytesIO()
     doc.save(out)
     result=out.getvalue()
-    require_word_integrity(result,blank_word,units,expected,display_reference)
+    require_word_integrity(result,blank_word,units,expected,lambda ref:display_reference(ref,language if bilingual else None))
     return result
