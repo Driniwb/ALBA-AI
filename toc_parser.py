@@ -14,7 +14,7 @@ from toc_units import split_toc_units, PARAGRAPH, LETTER, ROMAN, DASH_ITEM, _AL_
 PARSER_REVISION=1
 _MAX_UNITS=750
 _ANNEX=re.compile(r"(?i)^(?:Annex|Aneksi|Aneks|Shtojca)\s+(?:[IVXLCDM]+|\d+|[A-Z])")
-_ARTICLE=re.compile(r"(?i)^(?:Article|Neni)\s+(\d+[a-z]?)\b")
+_ARTICLE=re.compile(r"(?i)^(?:Article|Neni)\s+(\d+[a-z]?(?:/\d+[a-z]?)?)\b")
 _ENACT=re.compile(r"(?im)^[ \t]*(?:VENDOSI|VENDOS|URDHËROJ|UDHËZOJ)[ \t]*:[ \t]*$")
 _ATTACHMENT=re.compile(r"(?im)^[ \t]*(?:RREGULL(?:I|ORE|ORJA)?[ \t]+TEKNIK(?:E|U|JA)?|RREGULLORJA|RREGULLORE)[ \t]*(?:$|[“\"«])")
 _DECIMAL=re.compile(r"^[ \t]*(\d{1,3}(?:\.\d{1,3}){1,6})\.?[ \t]+(?=[A-ZËÇ])")
@@ -146,7 +146,7 @@ def _refine(unit,start,layout):
     cuts=[]
     # A letter list with a genuine preceding chapeau must not attribute its
     # introductory wording to the first letter. Keep the article title here.
-    match=re.fullmatch(r"(\d+[a-z]?)\.a",base,re.I)
+    match=re.fullmatch(r"(\d+[a-z]?(?:/\d+[a-z]?)?)\.a",base,re.I)
     if match:
         for pos,line in lines:
             if pos and re.match(r"^\s*(?:\(a\)|a\))\s",line,re.I) and text[:pos].rstrip().endswith(":") and _MODAL.search(text[:pos]):
@@ -252,7 +252,7 @@ def split_document_units(text,*,filename="",data=None,national=False):
                 p=pos+len(line)-len(line.lstrip())
                 if p<len(chars): chars[p]="¤"
         masked="".join(chars)
-    legacy=split_toc_units(masked) if masked.strip() else []
+    legacy=split_toc_units(masked,max_units=1800 if national else _MAX_UNITS) if masked.strip() else []
     if masked!=remaining:
         restored=[];at=0
         for u in legacy:
