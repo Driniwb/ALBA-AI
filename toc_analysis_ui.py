@@ -12,10 +12,11 @@ from toc_retrieval import LegalIndex
 from toc_context import LegalTree
 from toc_progressive import PreparedCorpus
 from toc_performance import run_batch, BATCH_ROWS, RequestMetrics
+from toc_ai_fallback import session_transport, service_message
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 16
+UI_REVISION = 17
 
 def render_analysis_inputs():
     """Show national uploads before any EU import or translation can stop the page."""
@@ -119,11 +120,11 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         for field in ("toc_legal_evidence","toc_legal_descriptors","toc_legal_metadata","toc_retrieval_index",
                       "toc_national_display","toc_national_labels","toc_national_languages","toc_pending_finding",
                       "toc_prepared_corpus","toc_eu_tree","toc_row_checkpoints","toc_assessed_rows",
-                      "toc_decision_audits","toc_request_metrics","toc_drafting_state"):
+                      "toc_decision_audits","toc_request_metrics","toc_drafting_state","toc_ai_last_error"):
             st.session_state.pop(field,None)
     if not st.session_state.get("toc_legal_authorized"):
-        st.caption("By selecting Create ToC, you authorise analysis and, where needed, translation of these public legal texts by Cloudflare Workers AI."
-                   if en else "Me klikimin e Krijo ToC autorizon analizën dhe, kur nevojitet, përkthimin e këtyre akteve publike te Cloudflare Workers AI.")
+        st.caption("By selecting Create ToC, you authorise analysis and, where needed, translation of these public legal texts by Cloudflare Workers AI or, if configured, Google Gemini as fallback. Public texts only."
+                   if en else "Me klikimin e Krijo ToC autorizon analizën dhe, kur nevojitet, përkthimin e këtyre akteve publike te Cloudflare Workers AI ose, kur është konfiguruar, Google Gemini si alternativë. Vetëm tekste publike.")
         if not st.button(create_label,key="toc_start_analysis",type="primary",use_container_width=True):
             return
         st.session_state["toc_legal_authorized"]=True
@@ -210,7 +211,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                    if en else "Për dispozitat e gjata përdoret edhe kërkimi juridik lokal.")
     if pending and not st.session_state["toc_legal_running"]:
         if st.session_state["toc_legal_error"]:
-            st.error("Analysis or translation was interrupted. Completed results are retained; you can resume." if en else "Analiza ose përkthimi u ndërpre. Rezultatet ekzistuese ruhen; mund të vazhdosh.")
+            st.error(st.session_state.get("toc_ai_last_error") or ("Analysis or translation was interrupted. Completed results are retained; you can resume." if en else "Analiza ose përkthimi u ndërpre. Rezultatet ekzistuese ruhen; mund të vazhdosh."))
         if st.button(create_label if not findings else ("Resume analysis" if en else "Vazhdo analizën"),
                      key="toc_start_analysis",type="primary"):
             st.session_state["toc_legal_running"]=True
@@ -220,7 +221,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         try:
             metrics=st.session_state.get("toc_request_metrics")
             if metrics is None:
-                metrics=RequestMetrics()
+                metrics=RequestMetrics(post=session_transport(st.session_state,st.secrets))
                 st.session_state["toc_request_metrics"]=metrics
             audits=st.session_state.setdefault("toc_decision_audits",{})
             account=st.secrets.get("CLOUDFLARE_ACCOUNT_ID","")
@@ -267,6 +268,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             for result in run_batch(jobs,analyse_job):
                 if result.error is not None:
                     failed=True
+                    st.session_state["toc_ai_last_error"]=service_message(result.error,output_language)
                 else:
                     assessed[result.key]=result.value
                     checkpoints.pop(result.key,None)
@@ -279,15 +281,17 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                 try:
                     translate_selected(evidence,finding.ids,display_cache,languages,
                         target=output_language,account=account,token=token,trees=corpus.trees,post=metrics)
-                except Exception:
+                except Exception as exc:
                     failed=True
+                    st.session_state["toc_ai_last_error"]=service_message(exc,output_language)
                     continue
                 findings[u.reference]=finding
                 assessed.pop(u.reference,None)
             if failed:
                 st.session_state["toc_legal_running"]=False
                 st.session_state["toc_legal_error"]=True
-        except Exception:
+        except Exception as exc:
+            st.session_state["toc_ai_last_error"]=service_message(exc,output_language)
             # Do not expose document text, credentials or remote errors.
             st.session_state["toc_legal_running"]=False
             st.session_state["toc_legal_error"]=True
