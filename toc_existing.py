@@ -21,6 +21,26 @@ HEADERS={
 def _norm(value):
     return " ".join(value.casefold().split())
 
+# A chapter/section heading is presentation structure, not a provision.
+# Match the entire first line; do not skip an unnumbered normative paragraph.
+_HEADING=re.compile(r"(?i)^(?:CHAPTER|SECTION|TITLE|PART|KAPITULLI|KREU|SEKSIONI|TITULLI|PJESA)\s+(?:[IVXLCDM]+|\d+|[A-Z])(?:\s*[–—:-]\s*.+)?$")
+
+def structural_row(cells):
+    """Only recognised standalone heading rows or entirely blank separators."""
+    if len(cells)!=7 or any(c._tc.xpath(".//w:drawing | .//w:object | .//w:pict | .//w:fldSimple | .//w:instrText | .//w:hyperlink | .//w:numPr") or c.tables for c in cells):
+        return False
+    if any(c.text.strip() for c in (cells[0],*cells[2:])):
+        return False
+    lines=[line.strip() for line in cells[1].text.splitlines() if line.strip()]
+    # In the standard layout a chapter heading and its short title occupy
+    # at most two lines. Never infer a reference for actual legal text.
+    return not lines or (len(lines)<=2 and bool(_HEADING.fullmatch(lines[0])) and
+                         (len(lines)==1 or (len(lines[1])<=250 and lines[1].isupper())))
+
+def operative_row_indices(table):
+    """Physical row positions; preserve every skipped structural row in Word."""
+    return [i for i in range(3,len(table.rows)) if not structural_row(table.rows[i].cells)]
+
 def import_existing_toc(filename,data,language,*,allow_replace=False):
     if not filename.lower().endswith(".docx") or language not in HEADERS:
         raise ValueError("Ngarko tabelën ekzistuese Word (.docx) në gjuhën e zgjedhur.")
@@ -54,10 +74,18 @@ def import_existing_toc(filename,data,language,*,allow_replace=False):
         cells=row.cells
         if len(cells)!=7 or len(row._tr.tc_lst)!=7 or any(c._tc.xpath("./w:tcPr/w:vMerge") for c in cells):
             raise ValueError(f"Rreshti {i} ka qeliza të bashkuara; kërkohet një referencë unike për çdo rresht.")
+        if structural_row(cells):
+            continue
         ref=cells[0].text
         key=_norm(ref)
-        if not key or key in seen or len(ref)>160 or not cells[1].text.strip():
-            raise ValueError(f"Rreshti {i}: referenca është bosh/e përsëritur ose mungon teksti.")
+        if not key:
+            raise ValueError(f"Rreshti {i}: mungon referenca në kolonën 1; teksti nuk është titull strukturor i njohur.")
+        if key in seen:
+            raise ValueError(f"Rreshti {i}: referenca në kolonën 1 përsëritet.")
+        if len(ref)>160:
+            raise ValueError(f"Rreshti {i}: referenca në kolonën 1 është tepër e gjatë.")
+        if not cells[1].text.strip():
+            raise ValueError(f"Rreshti {i}: mungon teksti në kolonën 2.")
         if re.search(r"(?i)\b(?:preambul[ëa]?|recitals?|considerations|konsideratat)\b",ref):
             raise ValueError(f"Rreshti {i}: përjashto preambulën nga tabela operative.")
         # Unreadable fields, nested tables and drawing-only provisions must not
@@ -71,6 +99,8 @@ def import_existing_toc(filename,data,language,*,allow_replace=False):
             raise ValueError("Kolonat 3–7 përmbajnë vlerësime. Konfirmo zëvendësimin e tyre ose ngarko tabelën bosh.")
         seen.add(key)
         units.append(Provision(ref,cells[1].text))
+    if not units:
+        raise ValueError("Tabela nuk përmban dispozita operative për analizë.")
     detected=detect_toc_language(units)
     if detected!=language:
         raise ValueError("Gjuha e tekstit të BE-së nuk përputhet qartë me gjuhën e zgjedhur.")
@@ -87,11 +117,16 @@ def require_preserved_cells(original,result):
     x=a.tables[0];y=b.tables[0]
     def xml(node):
         return etree.tostring(node,method="c14n")
+    if len(x.rows)!=len(y.rows):
+        raise AssertionError("Existing ToC row count changed.")
     if xml(x._tbl.tblGrid)!=xml(y._tbl.tblGrid):
         raise AssertionError("Existing ToC grid changed.")
     for i in range(len(x.rows)):
         for j in (0,1):
             if xml(x.rows[i].cells[j]._tc)!=xml(y.rows[i].cells[j]._tc):
                 raise AssertionError("Existing EU cell formatting or content changed.")
+    for i in range(3,len(x.rows)):
+        if structural_row(x.rows[i].cells) and xml(x.rows[i]._tr)!=xml(y.rows[i]._tr):
+            raise AssertionError("Existing structural row changed.")
     if [p.text for p in a.paragraphs]!=[p.text for p in b.paragraphs[:len(a.paragraphs)]]:
         raise AssertionError("Existing document paragraphs changed.")
