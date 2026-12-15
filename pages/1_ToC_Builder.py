@@ -54,7 +54,7 @@ def _load_analysis_ui():
     module = importlib.import_module("toc_analysis_ui")
     def compatible(value):
         return (
-            getattr(value, "UI_REVISION", 0) >= 20
+            getattr(value, "UI_REVISION", 0) >= 21
             and callable(getattr(value, "render_analysis_inputs", None))
             and callable(getattr(value, "render_analysis", None))
             and {"scope", "files"}.issubset(
@@ -95,10 +95,9 @@ if source is None:
 if existing_mode:
     if analysis_ui is None:
         st.stop()
-    replace_existing=st.checkbox("Zëvendëso vlerësimet ekzistuese në kolonat 3–7 (nëse ka).",
-                                  key="toc_existing_replace")
     data=source.getvalue()
     key=hashlib.sha256(data).hexdigest()
+    replace_existing=False
     identity=(key,source.name,output_language,replace_existing)
     try:
         if st.session_state.get("toc_existing_identity")!=identity:
@@ -106,18 +105,23 @@ if existing_mode:
             st.session_state["toc_existing_identity"]=identity
         prepared=st.session_state["toc_existing_prepared"]
     except ValueError as exc:
-        # The importer returns only fixed public diagnostics and row numbers.
-        st.error(str(exc))
-        st.stop()
-    st.write(f"**{prepared.title}** · {len(prepared.units)} njësi operative")
-    st.caption("Kolonat 1–2 ruhen pa ripërkthim. Analiza përdor tekstin e tabelës së ngarkuar; origjinali dhe përkthimi nuk verifikohen automatikisht.")
-    confirmed_source=st.checkbox("Konfirmoj se tabela përmban tekstin dhe versionin e aktit të BE-së që dua të analizoj.",
-                                key="toc_existing_confirm_"+key[:20])
-    if confirmed_source:
-        analysis_ui.render_analysis(prepared,data,{},output_language,scope=analysis_scope,
-                                   files=national_files,preserve_existing=True)
-    else:
-        st.session_state["toc_legal_running"]=False
+        if "Kolonat 3–7 përmbajnë vlerësime" not in str(exc):
+            st.error(str(exc))
+            st.stop()
+        replace_existing=st.checkbox("Zëvendëso vlerësimet ekzistuese (kolonat 3–7).",
+                                      key="toc_existing_replace_"+key[:20])
+        if not replace_existing:
+            st.stop()
+        try:
+            prepared=import_existing_toc(source.name,data,output_language,allow_replace=True)
+        except ValueError as retry_error:
+            st.error(str(retry_error))
+            st.stop()
+    st.write(f"**{prepared.title}**")
+    # The uploaded ToC is the chosen working source. The Analyse button is
+    # the explicit user action; no separate confirmation of the same file.
+    analysis_ui.render_analysis(prepared,data,{},output_language,scope=analysis_scope,
+                               files=national_files,preserve_existing=True)
     st.stop()
 
 # The same full directive is reused across automatic translation reruns.
@@ -290,7 +294,6 @@ if st.session_state.get("toc_single_source_id") != selected_translation:
     st.session_state["toc_translation_tree"]=LegalTree(prepared.units)
     st.session_state["toc_eu_translation_metrics"]=RequestMetrics(post=session_transport(st.session_state,st.secrets))
 
-st.caption(provider_caption(session_transport(st.session_state,st.secrets),output_language))
 translations = st.session_state["toc_single_translations"]
 pending = [unit for unit in prepared.units if not translations.get(unit.reference, "").strip()]
 done = len(prepared.units) - len(pending)
@@ -303,9 +306,9 @@ if pending or not st.session_state.get("toc_eu_display_title"):
     if not st.session_state["toc_single_running"]:
         if st.session_state.get("toc_single_error"):
             st.error(st.session_state["toc_single_error"])
-        st.caption("Përkthimi i teksteve juridike publike përdor Cloudflare Workers AI dhe, kur është konfiguruar, Google Gemini si alternativë. Mos ngarko dokumente konfidenciale.")
         label = "Krijo ToC në Word" if not done else "Vazhdo konvertimin"
-        if st.button(label, type="primary", use_container_width=True):
+        if st.button(label, type="primary", use_container_width=True,
+                     help="Vetëm akte publike. Klikimi autorizon përkthimin me Cloudflare/Gemini."):
             st.session_state["toc_single_error"] = None
             st.session_state["toc_single_running"] = True
             st.rerun()
@@ -356,7 +359,6 @@ try:
     result = cached_word(prepared,translations,st.session_state["toc_eu_display_title"])
 except TocQualityError as exc:
     st.error(str(exc))
-    st.caption("Eksporti Word u bllokua për të shmangur një draft me gabime të identifikueshme.")
     st.stop()
 except (ValueError, AssertionError) as exc:
     st.error(friendly_error(exc, context="toc"))
