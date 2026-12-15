@@ -117,7 +117,7 @@ def evidence_languages(evidence):
         result[key]=lang
     return result
 
-def translate_selected(evidence,ids,cache,languages,*,target,account,token,translator=translate_reviewed,trees=None):
+def translate_selected(evidence,ids,cache,languages,*,target,account,token,translator=translate_reviewed,trees=None,post=None):
     """Cache display translations by immutable evidence ID in one upload session."""
     by_id={e.id:e for e in evidence}
     for eid in dict.fromkeys(ids):
@@ -135,7 +135,7 @@ def translate_selected(evidence,ids,cache,languages,*,target,account,token,trans
             if len(context)>12000:
                 raise TocQualityError(["Parent context exceeds the translation limit."],reference=e.reference)
             cache[eid]=translator(Provision(e.reference,e.text),account,token,
-                                   target_language=target,**({"legal_context":context} if context else {}))[0]
+                                   target_language=target,**({"legal_context":context} if context else {}),**({"post":post} if post is not None else {}))[0]
     return cache
 
 def validate_display_text(e,text,source_language,target):
@@ -154,7 +154,7 @@ def label_language(label,default):
         return "en"
     return default
 
-def translate_labels(labels,cache,languages,*,target,account,token,translator=translate_reviewed):
+def translate_labels(labels,cache,languages,*,target,account,token,translator=translate_reviewed,post=None):
     """Translate the full national titles once per supplied act; preserve identity."""
     for key,label in labels.items():
         if key in cache:
@@ -162,5 +162,5 @@ def translate_labels(labels,cache,languages,*,target,account,token,translator=tr
         if label_language(label,languages[key])==target:
             cache[key]=label
         else:
-            cache[key]=translator(Provision("Act title",label),account,token,target_language=target)[0]
+            cache[key]=translator(Provision("Act title",label),account,token,target_language=target,**({"post":post} if post is not None else {}))[0]
     return cache
