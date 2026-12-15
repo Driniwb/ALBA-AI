@@ -52,7 +52,7 @@ def national_reference_from_text(text):
         return heading_map.get(key, line)
     text = re.sub(r"(?m)^[ \t]*[A-Za-zËëÇç](?:[ \t]+[A-Za-zËëÇç]){2,25}[ \t]*$",
                   normalize_heading, text.replace("\u00a0", " "))
-    opening = re.split(r"(?im)^[ \t]*(?:Në zbatim të|Në mbështetje të|UDHËZOJ|VENDOSI|Neni\s+\d+)\b", text[:6000], maxsplit=1)[0]
+    opening = re.split(r"(?im)^[ \t]*(?:Në zbatim të|Në mbështetje të|UDHËZOJ|VENDOSI|Neni\s+\d+)\b", text[:12000], maxsplit=1)[0]
     match = re.search(
         r"(?im)^[ \t]*(?P<kind>LIGJ|UDH[ËE]ZIM|VENDIM|URDH[ËE]R|RREGULLORE|"
         r"DEKRET|AKT NORMATIV)[ \t\n]+"
@@ -60,7 +60,16 @@ def national_reference_from_text(text):
         r"dat[ëe]\s*(?P<date>\d{1,2}[./]\d{1,2}[./]\d{4})",
         opening)
     if not match:
-        return ""
+        # Consolidated laws can have a number/year heading without the
+        # original adoption date. Preserve the verified title and amendment.
+        consolidated=re.search(r"(?im)^[ \t]*LIGJ[ \t]*\n[ \t]*Nr\.?[ \t]*(\d+/\d{4})[ \t]*\n[ \t]*([A-ZËÇ][^\n]{2,180})",opening)
+        if not consolidated:
+            return ""
+        label="Ligj nr. "+consolidated.group(1)+" — "+re.sub(r"\d+$","",consolidated.group(2).strip()).strip()
+        amendment=re.search(r"(?im)^[ \t]*\((Ndryshuar me ligjin nr\. [^\n()]{1,180})\)",opening[consolidated.end():])
+        if amendment:
+            label+=" ("+amendment.group(1)+")"
+        return label
     label = " ".join(match.group().split())
     # A clearly separated quoted title is optional; never invent missing text.
     tail=opening[match.end():]
