@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 16
+ANALYSIS_REVISION = 17
 
 @dataclass(frozen=True)
 class Evidence:
@@ -576,7 +576,20 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
                     raise TocQualityError(issues,reference="Act title")
 
     expected=[]
-    unresolved=("Kërkon verifikim juridik." if language=="sq" else "Legal verification required.")
+    # Technical messages belong in the UI, not the legal comment column.
+    technical_comments={
+        "Vlerësimi nuk kaloi kontrollin e kërkesave dhe evidencës.",
+        "The assessment did not pass requirement and evidence validation.",
+        "Shqyrtimi i kuadrit kombëtar nuk mund të përfundojë brenda kufijve të analizës.",
+        "Screening the uploaded national framework could not be completed within analysis limits.",
+        "Konteksti juridik i dispozitës tejkalon kufirin e analizës.",
+        "The provision’s essential legal context exceeds the analysis limit.",
+        "Njësia kërkon ndarje ose evidencë shtesë.",
+        "The unit requires further segmentation or evidence.",
+        "Vlerësimi kërkon kontroll të përmbajtjes.",
+        "Assessment content requires review.",
+        "Kërkon verifikim juridik.","Legal verification required.",
+    }
     for i,unit in zip(row_indices,units):
         row=table.rows[i]
         if preserve_existing:
@@ -603,7 +616,7 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
                     "\n\n".join("; ".join(dict.fromkeys(display_reference(e.reference,language if bilingual else None) for e in items))
                                  for items in groups.values()) or empty,
                     "\n\n".join("\n\n".join(display_texts[e.id] if bilingual else e.text for e in items) for items in groups.values()) or empty,
-                    f.status,f.comment if f.status else (f.comment or unresolved)]
+                    f.status,f.comment if f.status or f.comment not in technical_comments else ""]
             if f.status=="F" and re.fullmatch(r"[-–—\s]*",values[4]):
                 values[4]="—"
         for j,v in enumerate(values,2):
@@ -625,18 +638,18 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
         labels.append(act_codes[key]+". "+(display_labels[key] if bilingual else full)+version)
     heading=("Legjislacioni kombëtar" if language=="sq" else "National legislation")
     legend=("F – Plotësisht e harmonizuar\nP – Pjesërisht e harmonizuar\nN – Pa harmonizuar\nN/A – Jo e aplikueshme për përafrim" if language=="sq" else "F – Fully aligned\nP – Partially aligned\nN – Not aligned\nN/A – Not applicable for approximation")
-    overall=("Shkalla e përgjithshme: për vlerësim juridik" if language=="sq" else "Overall degree of approximation: subject to legal review")
-    _write_cell(table.rows[0].cells[2],heading+"\n"+"\n".join(labels)+"\n\n"+legend+"\n"+overall)
-    partial=len(findings)<len(units)
-    if preserve_existing:
-        doc.add_paragraph(("Draft i pjesshëm. " if partial else "Draft për kontroll juridik. ")+"Analiza bazohet në tabelën dhe aktet e ngarkuara; teksti autentik i BE-së dhe përkthimi nuk janë verifikuar në mënyrë të pavarur." if language=="sq" else ("Partial draft. " if partial else "Draft for legal review. ")+"Analysis based on the uploaded ToC and national acts; the authentic EU text and translation have not been independently verified.")
-    elif len(doc.paragraphs)>1:
-        doc.paragraphs[1].text=(
-            ("Draft i pjesshëm. " if partial else "Draft për kontroll juridik. ")+
-            "Vetëm aktet e ngarkuara; versionet nuk janë verifikuar në burimet zyrtare."
-            if language=="sq" else
-            ("Partial draft. " if partial else "Draft for legal review. ")+
-            "Uploaded acts only; versions not verified against official databases.")
+    incomplete=len(findings)<len(units) or any(not f.status for f in findings.values())
+    status=("Vlerësim paraprak" if language=="sq" else "Preliminary assessment")
+    if incomplete:
+        status=("Vlerësim i pjesshëm" if language=="sq" else "Partial assessment")
+    elif targeted_analysis:
+        status=("Vlerësim mbi evidencën e përzgjedhur" if language=="sq" else "Assessment of selected evidence")
+    scope_label=scope if language=="sq" else scope_en.get(scope,scope)
+    _write_cell(table.rows[0].cells[2],heading+"\n"+"\n".join(labels)+"\n\n"+legend+"\n"+scope_label+" · "+status)
+    # No repeated methodological notices or technical appendix. The legal
+    # source register is the numbered header; hashes stay in the internal audit.
+    if not preserve_existing and len(doc.paragraphs)>1:
+        doc.paragraphs[1].text=""
     # Compact layout with wider legal text columns and numeric references.
     if not preserve_existing:
         widths=(1.6,8.0,1.25,2.15,8.0,1.45,4.65)
@@ -652,15 +665,6 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
         # Keep merged header widths consistent with underlying grid.
         table.rows[0].cells[0].width=Cm(sum(widths[:2]))
         table.rows[0].cells[2].width=Cm(sum(widths[2:]))
-    # Full titles remain in the header, not duplicated in body cells.
-    if bilingual:
-        doc.add_paragraph("Përkthimet janë drafte pune; teksti burimor mbetet referenca juridike." if language=="sq" else "Translations are working drafts; the supplied source text remains the legal reference.")
-    if targeted_analysis:
-        doc.add_paragraph("Analizë e orientuar: klasifikimet mbështeten në evidencën e përzgjedhur; mungesa e evidencës nuk provon boshllëk juridik. Kërkohet kontroll i ekspertit." if language=="sq" else "Targeted analysis: classifications rely on selected evidence; missing evidence does not establish a legal gap. Expert review is required.")
-    doc.add_paragraph("Burimet" if language=="sq" else "Sources")
-    doc.add_paragraph(scope if language=="sq" else scope_en.get(scope,scope))
-    for act,source in catalogue:
-        doc.add_paragraph(act_codes[(act,source)]+" — "+(act_identity(act)[0]+" — " if bilingual else "")+source)
     out=BytesIO()
     doc.save(out)
     result=out.getvalue()
