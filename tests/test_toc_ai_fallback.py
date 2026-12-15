@@ -137,6 +137,33 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(_model(BODY["messages"],"test","test",router),{"requirements":[]})
         self.assertEqual(post.call_count,3)
 
+    def test_pacer_spaces_requests_across_routers(self):
+        from toc_ai_fallback import GeminiPacer
+        clock=[0.]
+        starts=[]
+        def sleeper(seconds):
+            clock[0]+=seconds
+        pacer=GeminiPacer(clock=lambda:clock[0],sleeper=sleeper)
+        def post(url,**kwargs):
+            if url==URL:
+                return cf_error(3040)
+            starts.append(clock[0])
+            return gemini()
+        routers=[TextFallback("test-google",post=post,clock=lambda:100,pacer=pacer)
+                 for _ in range(2)]
+        for i in range(24):
+            self.assertEqual(call(routers[i%2]).status_code,200)
+        self.assertEqual(len(starts),24)
+        self.assertTrue(all(b-a>=5.199999 for a,b in zip(starts,starts[1:])))
+        self.assertTrue(all(sum(t<=x<t+60 for x in starts)<=12 for t in starts))
+
+    def test_session_transport_shares_pacer_for_same_credentials(self):
+        a=session_transport({},{"GEMINI_API_KEY":"test-shared"})
+        b=session_transport({},{"GEMINI_API_KEY":"test-shared"})
+        c=session_transport({},{"GEMINI_API_KEY":"test-other"})
+        self.assertIs(a._pacer,b._pacer)
+        self.assertIsNot(a._pacer,c._pacer)
+
     def test_session_reuses_router_and_accepts_google_key_alias(self):
         state={}
         a=session_transport(state,{"GOOGLE_API_KEY":"test-google"})
