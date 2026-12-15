@@ -358,7 +358,7 @@ def localised_reference(reference,language):
     reference=re.sub(r"(?i)^(?:Neni|Article)\s+(?=\d)",
                      "Article " if language=="en" else "Neni ",reference)
     reference=re.sub(r"(?i)^(?:Annex|Aneksi|Aneks|Shtojca)\s+(?=[IVXLCDM0-9A-Z])",
-                     "Annex " if language=="en" else "Aneksi ",reference)
+                     "ANNEX " if language=="en" else "ANEKSI ",reference)
     reference=re.sub(r"(?i)( / )(?:Article|Neni)\s+(?=\d)",
                      r"\1"+("Article " if language=="en" else "Neni "),reference)
     return reference
