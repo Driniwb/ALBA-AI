@@ -4,6 +4,7 @@ A shortlist is never treated as the entire corpus. Each omitted provision
 is screened for supporting, conflicting or contextual evidence. Source
 coverage is tracked by IDs, not a model assertion of global completeness.
 """
+import json
 from toc_retrieval import MAX_CANDIDATES, MAX_CONTEXT
 from toc_context import national_trees
 from toc_legal_rules import DecisionValidationError
@@ -26,6 +27,25 @@ def cost(row):
     return len(row["text"])+len(row["act"])+len(row["reference"])+180+sum(
         len(p["text"])+len(p["reference"])+100 for p in row["parent_context"])
 
+def compact_screening_payload(rows):
+    """Represent repeated ancestor text once, retaining exact source links."""
+    parents={}
+    candidates=[]
+    for row in rows:
+        candidate={k:v for k,v in row.items() if k!="parent_context"}
+        candidate["parent_ids"]=[]
+        for parent in row["parent_context"]:
+            eid=parent["id"]
+            if eid in parents and parents[eid]!=parent:
+                raise DecisionValidationError("Inconsistent shared parent context")
+            parents[eid]=parent
+            candidate["parent_ids"].append(eid)
+        candidates.append(candidate)
+    return {"screening_candidates":candidates,"screening_parent_context":list(parents.values())}
+
+def screening_size(rows):
+    return len(json.dumps(compact_screening_payload(rows),ensure_ascii=False))
+
 class PreparedCorpus:
     """Read-only by convention; constructed once per exact upload session."""
     def __init__(self,evidence):
@@ -47,7 +67,7 @@ Do not decide F/P/N/N/A and do not infer absence from a batch.
 For every candidate return exactly one result, with its supplied ID,
 relevant true or false, and a literal contiguous quotation if relevant.
 If uncertain about relevance, mark true and quote the potentially relevant
-text. Context is not a separate candidate; only quote the candidate text.
+text. Resolve every parent_ids entry through screening_parent_context; these are complete shared source passages, not additional candidates. Only quote the candidate text.
 Return ONLY JSON {"screened":[{"id":"D1U1","relevant":true,"quote":"exact quote"},
 {"id":"D1U2","relevant":false,"quote":""}]}."""
 
@@ -110,19 +130,19 @@ def progressive_candidates(initial,evidence,base,requirements,call,*,prepared=No
     if audit is not None:
         audit["initial_candidate_ids"]=list(chosen)
     rest=[e for e in evidence if e.id not in chosen]
-    batches=[];batch=[];used=0
+    batches=[];batch=[]
     for e in rest:
-        amount=cost(rows[e.id])
-        if amount>BATCH_CHARS:
+        row=rows[e.id]
+        if screening_size([row])>BATCH_CHARS:
             return list(chosen.values()),False,"oversized"
-        if batch and (len(batch)>=BATCH_SIZE or used+amount>BATCH_CHARS):
-            batches.append(batch);batch=[];used=0
-        batch.append(rows[e.id]);used+=amount
+        if batch and (len(batch)>=BATCH_SIZE or screening_size(batch+[row])>BATCH_CHARS):
+            batches.append(batch);batch=[]
+        batch.append(row)
     if batch:batches.append(batch)
     if len(batches)>MAX_SCAN_BATCHES:
         return list(chosen.values()),False,"batch_limit"
     for batch in batches:
-        data={**base,"requirements":requirements,"screening_candidates":batch}
+        data={**base,"requirements":requirements,**compact_screening_payload(batch)}
         if checked_call is None:
             hits=_validated_screen(call(SCREEN_RULES,data),batch)
         else:
