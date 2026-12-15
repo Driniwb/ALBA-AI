@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 13
+ANALYSIS_REVISION = 14
 
 @dataclass(frozen=True)
 class Evidence:
@@ -374,9 +374,15 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
         context=json.dumps(data,ensure_ascii=False)
         if scan_text_fields(context,public_legal=True).blocked:
             raise ValueError("Legal analysis source did not pass screening")
-        return _model([{"role":"system","content":rules},
+        result=_model([{"role":"system","content":rules},
                        {"role":"user","content":context}],
                       account,token,post,max_tokens=4096)
+        if audit is not None:
+            getter=getattr(post,"provider_used",None)
+            provider=getter() if callable(getter) else ""
+            if provider:
+                audit.setdefault("providers_used",[]).append(provider)
+        return result
     def checked_call(rules,data,validate):
         def retry_call(original,data):
             for attempt in range(2):
@@ -388,7 +394,7 @@ def analyse_unit_structured(unit,translated_text,evidence,*,account,token,scope,
                     if attempt: raise
         return validated_stage(stage_cache,rules,data,retry_call,lambda result:result)
     if audit is not None:
-        audit.update(eu_reference=unit.reference,model=MODEL,scope=scope,corpus_confirmed=corpus_confirmed)
+        audit.update(eu_reference=unit.reference,primary_model=MODEL,scope=scope,corpus_confirmed=corpus_confirmed)
     try:
         requirements=checked_call(EXTRACTION_RULES,base,lambda p:parse_requirements(p,unit.text))
         req_rows=[asdict(req) for req in requirements]
