@@ -58,6 +58,40 @@ class ExistingTocTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"1–7"):
             import_existing_toc("table.docx",data,"en")
 
+    def test_chapter_rows_preserved_without_legal_analysis(self):
+        def heading_rows(doc):
+            table=doc.tables[0]
+            heading=table.add_row()
+            heading.cells[1].text="KAPITULLI I\nDISPOZITA TË PËRGJITHSHME"
+            table.rows[3]._tr.addprevious(heading._tr)
+            table.add_row()
+        data=change(sample("sq"),heading_rows)
+        p=import_existing_toc("table.docx",data,"sq")
+        self.assertEqual([u.reference for u in p.units],["1.1"])
+        evidence=[Evidence("D1U1","Ligj nr. 79/2021","3.1","Autoriteti kryen kontrolle.","law.pdf")]
+        word=export_analysis(data,p.units,{"1.1":Finding(("D1U1",),"F","—")},evidence,
+            scope="Legjislacioni në fuqi",language="sq",preserve_existing=True)
+        require_preserved_cells(data,word)
+        table=Document(BytesIO(word)).tables[0]
+        self.assertEqual(table.rows[3].cells[1].text,"KAPITULLI I\nDISPOZITA TË PËRGJITHSHME")
+        self.assertEqual(table.rows[3].cells[5].text,"")
+        self.assertEqual(table.rows[4].cells[5].text,"F")
+        self.assertEqual(table.rows[5].cells[5].text,"")
+
+    def test_unreferenced_normative_text_not_skipped(self):
+        data=change(sample(),lambda d:setattr(d.tables[0].rows[3].cells[0],"text",""))
+        with self.assertRaisesRegex(ValueError,"mungon referenca"):
+            import_existing_toc("table.docx",data,"en")
+
+    def test_heading_with_assessment_not_skipped(self):
+        def modify(doc):
+            row=doc.tables[0].add_row()
+            row.cells[1].text="CHAPTER I\nGENERAL PROVISIONS"
+            row.cells[5].text="F"
+        data=change(sample(),modify)
+        with self.assertRaisesRegex(ValueError,"mungon referenca"):
+            import_existing_toc("table.docx",data,"en",allow_replace=True)
+
     def test_consolidated_law_title_and_amendment(self):
         source="LIGJ\nNr. 79/2021\nPËR TË HUAJT1\n(Ndryshuar me ligjin nr. 43/2025, datë 26.6.2025)\n(i përditësuar)\nNë mbështetje të neneve"
         title=national_reference_from_text(source)
