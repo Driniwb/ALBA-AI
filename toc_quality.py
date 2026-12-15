@@ -44,12 +44,13 @@ class TocQualityError(ValueError):
 
     def __init__(self, issues: list[str], reference: str = ""):
         self.issues = tuple(issues)
-        # Reference is the structural ToC key, not quoted model text.
-        label = (" (" + reference + ")") if re.fullmatch(
-            r"(?:\d+[a-z]?(?:\.\d+)*(?:\.[a-z])?|Neni \d+[a-z]?|"
-            r"Article \d+[a-z]?|(?:ANNEX|ANEKSI|Annex) [A-Z0-9-]+)",
-            reference
-        ) else ""
+        # Only bounded structural locators, never arbitrary model text.
+        self.reference=reference if isinstance(reference,str) and len(reference)<=100 and re.fullmatch(
+            r"(?:Act title|(?:(?:Neni|Article|Dispozitivi) )?\d+[a-z]?(?:\.(?:\d+|[a-zëç]{1,4}))*"
+            r"|(?:ANNEX|ANEKSI|ANEKS|SHTOJCA) [A-Z0-9-]+(?:\.(?:\d+|[a-zëç]{1,4}))*"
+            r"(?: / (?:Article|Neni) \d+[a-z]?(?:\.(?:\d+|[a-zëç]{1,4}))*)?)"
+            r"(?: \[[spr]\d+\])?",reference,re.I) else ""
+        label=(" ("+("Titulli i aktit" if self.reference=="Act title" else self.reference)+")") if self.reference else ""
         super().__init__(
             "Kontrolli i cilësisë nuk e lejoi eksportin" + label + ": "
             + "; ".join(issues[:6])
