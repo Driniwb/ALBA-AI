@@ -28,6 +28,7 @@ ARTICLE_HEADING = re.compile(
     r"\s*(?:\.|[–—:-]\s*[^\n]{1,110})?\s*$",
     flags=re.IGNORECASE,
 )
+TRANSITIONAL_HEADING = re.compile(r"^Dispozit[ëa] kalimtare$", re.I)
 ANNEX_HEADING = re.compile(
     r"^(?:Annex|Aneksi|Aneks|Shtojca)\s+(?:[IVXLCDM]+|\d+|[A-Z])"
     r"\s*(?:\.|[–—:-]\s*[^\n]{1,110})?\s*$",
@@ -359,7 +360,7 @@ def split_provisions(text: str) -> list[Provision]:
         if i < first_substantive_line:
             continue
         heading = line.strip()
-        if ARTICLE_HEADING.fullmatch(heading) or ANNEX_HEADING.fullmatch(heading):
+        if ARTICLE_HEADING.fullmatch(heading) or ANNEX_HEADING.fullmatch(heading) or TRANSITIONAL_HEADING.fullmatch(heading):
             starts.append((i, heading))
 
     rows = []
