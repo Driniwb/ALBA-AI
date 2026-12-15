@@ -50,11 +50,21 @@ def _string(value,limit,required=True):
     return value
 
 def _quote(value,source):
-    # Exact contiguous substring: no ellipses, generated paraphrase or
-    # quotation from neighbouring EU units accepted as an anchor.
-    if not isinstance(value,str) or not value.strip() or len(value)>len(source) or value not in source:
+    # Preserve the exact contiguous source substring. Models sometimes turn
+    # PDF/Word line wrapping into spaces. Recover ONLY a unique whitespace-
+    # equivalent match; never repair spelling, punctuation or omitted words.
+    if not isinstance(value,str) or not value.strip():
         _fail("Quote is not present in the supplied source")
-    return value
+    if value in source:
+        return value
+    import re
+    words=value.strip().split()
+    if len(words)>1 and len(value)<=16000:
+        pattern=r"\s+".join(re.escape(w) for w in words)
+        matches=list(re.finditer(pattern,source))
+        if len(matches)==1:
+            return matches[0].group()
+    _fail("Quote is not present in the supplied source")
 
 def parse_requirements(payload,source):
     if not isinstance(payload,dict) or set(payload)!={"requirements"}:
