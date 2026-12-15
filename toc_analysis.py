@@ -15,7 +15,7 @@ from toc_builder import extract_document
 from toc_parser import split_document_units, supported_national_tables
 from toc_translation import API_ROOT, MODEL, extract_translation
 
-ANALYSIS_REVISION = 19
+ANALYSIS_REVISION = 20
 
 @dataclass(frozen=True)
 class Evidence:
@@ -280,6 +280,67 @@ def analyse_unit(unit,translated_text,evidence,*,account,token,scope,
         return Finding(review.ids,"","")
     return review
 
+def analyse_unit_draft(unit,translated_text,evidence,*,account,token,scope,
+                       corpus_confirmed=False,language="sq",post=None,
+                       eu_context="",retrieval_index=None,eu_act="",context_complete=True,
+                       prepared_corpus=None,stage_cache=None,audit=None,article_map=None):
+    """One-pass preliminary mapping. No fabricated requirement/review audit."""
+    from toc_performance import validated_stage
+    from toc_ai_fallback import ProviderUnavailable
+    from toc_progressive import PreparedCorpus
+    if article_map is not None:
+        if article_map.evidence!=tuple(evidence):
+            raise ValueError("Article map source mismatch.")
+        selected,complete=article_map.candidates(unit)
+    else:
+        selected,complete=candidates_for(unit,translated_text,evidence,retrieval_index)
+    selected=list(selected)
+    if audit is not None:
+        audit.update(search_mode="draft",eu_reference=unit.reference,scope=scope,
+                     corpus_confirmed=corpus_confirmed,screen_complete=complete,
+                     candidate_ids=[e.id for e in selected],uploaded_count=len(evidence))
+    if not context_complete or len(unit.text)>16000 or not selected:
+        return Finding((),"","")
+    if not account or not token:
+        raise ValueError("AI service is not configured")
+    corpus=prepared_corpus if prepared_corpus is not None else PreparedCorpus(evidence)
+    if corpus.evidence!=tuple(evidence):
+        raise ValueError("Prepared corpus does not match uploaded evidence")
+    data={"eu_act_source_label":eu_act,"eu_reference":unit.reference,
+          "eu_source":unit.text,"scope":scope,"comment_language":language,
+          "eu_article_context_not_a_separate_assessment":eu_context,
+          "all_uploaded_units_in_context":complete,
+          "user_confirms_relevant_corpus":corpus_confirmed,
+          "candidates":[corpus.rows[e.id] for e in selected]}
+    rules=RULES+"\nThis is a preliminary draft. A concrete, demonstrable difference in a relevant national provision may justify provisional P even with targeted retrieval, but absence of a candidate alone does not. N requires the complete confirmed corpus. Prefer concise substantive legal comments, not technical notes."
+    def call(prompt,payload):
+        context=json.dumps(payload,ensure_ascii=False)
+        if scan_text_fields(context,public_legal=True).blocked:
+            raise ValueError("Legal analysis source did not pass screening")
+        return _model([{"role":"system","content":prompt},
+                       {"role":"user","content":context}],
+                      account,token,post or requests.post,max_tokens=1200)
+    def validate(payload):
+        finding=validate_finding(payload,selected,allow_negative=complete and corpus_confirmed)
+        if finding.status=="F":
+            finding=Finding(finding.ids,"F","—")
+        return finding
+    try:
+        result=validated_stage(stage_cache,rules,data,call,validate)
+    except ProviderUnavailable:
+        raise
+    except (ValueError,TypeError,KeyError) as exc:
+        # An invalid model response is not a legal gap. Retain the row for
+        # later retry; do not block the remaining rows or invent a status.
+        if audit is not None:
+            audit.update(technical_retry=True,validation_stage="assessment",
+                         validation_error="invalid preliminary response",status="")
+        return Finding((),"","")
+    if audit is not None:
+        audit.update(status=result.status,selected_ids=list(result.ids),
+                     comment=result.comment,technical_retry=False)
+    return result
+
 # Structured phase-2 production workflow. The earlier analyse_unit API is
 # retained for compatibility with existing callers; Full ToC uses this path.
 EXTRACTION_RULES = """You are an EU approximation legal analyst.
@@ -532,7 +593,7 @@ def _write_cell(cell, value, *, size=9):
             run.font.size=Pt(size)
 
 def export_analysis(blank_word,units,findings,evidence,*,scope,language,
-                    display_texts=None,display_labels=None,source_languages=None,strict_validation=False,preserve_existing=False,targeted_analysis=False):
+                    display_texts=None,display_labels=None,source_languages=None,strict_validation=False,preserve_existing=False,targeted_analysis=False,preliminary_draft=False):
     from toc_validator import require_findings, require_word_integrity
     require_findings(units,findings,evidence,language=language,strict=strict_validation)
     doc=Document(BytesIO(blank_word))
@@ -650,6 +711,8 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
         status=("Vlerësim i pjesshëm" if language=="sq" else "Partial assessment")
     elif targeted_analysis:
         status=("Vlerësim mbi evidencën e përzgjedhur" if language=="sq" else "Assessment of selected evidence")
+    if preliminary_draft:
+        status=("Draft paraprak i pjesshëm" if incomplete else "Draft paraprak") if language=="sq" else ("Partial preliminary draft" if incomplete else "Preliminary draft")
     scope_label=scope if language=="sq" else scope_en.get(scope,scope)
     _write_cell(table.rows[0].cells[2],heading+"\n"+"\n".join(labels)+"\n\n"+legend+"\n"+scope_label+" · "+status)
     # No repeated methodological notices or technical appendix. The legal
