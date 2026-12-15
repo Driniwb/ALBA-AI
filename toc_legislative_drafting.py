@@ -9,6 +9,7 @@ from collections import Counter
 import json
 import requests
 from toc_analysis import _model,MODEL,act_identity
+from toc_ai_fallback import ProviderUnavailable
 from toc_validator import require_findings
 from toc_context import LegalTree,national_trees
 from privacy_guard import scan_text_fields
@@ -237,6 +238,8 @@ def draft_row(unit,gaps,finding,evidence,audit,*,eu_title,scope,account,token,
         for attempt in range(2):
             try:
                 return validate(call(rules if not attempt else rules+"\nCorrect the JSON schema and use only exact source anchors.",payload))
+            except ProviderUnavailable:
+                raise
             except (ValueError,json.JSONDecodeError):
                 if attempt: raise
     proposals=checked(DRAFT_RULES,data,lambda p:parse_proposals(p,gaps,candidates))
