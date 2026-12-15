@@ -4,7 +4,7 @@ import re
 import streamlit as st
 import importlib
 import toc_analysis
-if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 17:
+if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 18:
     toc_analysis = importlib.reload(toc_analysis)
 from toc_analysis import national_evidence, analyse_unit_structured, export_analysis, act_identity
 from toc_bilingual import evidence_languages, translate_selected, translate_labels
@@ -17,7 +17,7 @@ from toc_ai_fallback import session_transport, service_message
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 21
+UI_REVISION = 22
 
 def render_analysis_inputs(*,force=False):
     """Show national uploads before any EU import or translation can stop the page."""
