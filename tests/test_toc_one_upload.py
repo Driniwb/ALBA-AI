@@ -109,7 +109,7 @@ class OneUploadTocTests(unittest.TestCase):
         self.assertEqual(table.rows[2].cells[1].text, "Text of the EU provision")
         self.assertEqual(table.rows[2].cells[5].text, "Concordance")
         self.assertIn("Table of Concordance", doc.paragraphs[0].text)
-        self.assertIn("TECHNICAL DRAFT", doc.paragraphs[1].text)
+        self.assertEqual(doc.paragraphs[1].text, "")
         self.assertIn("Article 1", table.rows[3].cells[1].text)
         self.assertNotIn("Përkthimi", table.rows[3].cells[1].text)
         for row in table.rows[3:]:
@@ -240,10 +240,10 @@ class OneUploadTocTests(unittest.TestCase):
         self.assertEqual(code.count("st.file_uploader("), 1)
         self.assertNotIn("st.number_input(", code)
         self.assertEqual(code.count("st.selectbox("), 1)  # mixed-act selection only
-        # Existing Word mode requires explicit source and replacement consent;
+        # Existing Word mode requests consent only before replacing existing assessments;
         # Basic generation retains the one-click translation workflow.
         self.assertNotIn("st.checkbox(", code[code.index("# The same full directive"):])
-        self.assertIn("toc_existing_confirm_",code)
+        self.assertNotIn("toc_existing_confirm_",code)
         self.assertIn("toc_existing_replace",code)
         self.assertNotIn("st.text_input(", code)
         self.assertIn("Krijo ToC në Word", code)
