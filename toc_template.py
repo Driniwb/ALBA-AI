@@ -198,8 +198,8 @@ def create_toc_using_template(
         raise ValueError("Nuk u identifikuan dispozita për tabelën.")
     if len(units) > 750:
         raise ValueError("Maksimumi 750 rreshta; zgjidh më pak nene.")
-    if not directive_title.strip() or len(directive_title) > 220:
-        raise ValueError("Titulli i direktivës duhet të jetë i shkurtër.")
+    if not directive_title.strip() or len(directive_title) > 4000:
+        raise ValueError("Titulli i direktivës është bosh ose tejkalon kufirin teknik.")
 
     doc = Document(BytesIO(template))
     table = doc.tables[0]
