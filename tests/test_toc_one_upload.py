@@ -240,7 +240,11 @@ class OneUploadTocTests(unittest.TestCase):
         self.assertEqual(code.count("st.file_uploader("), 1)
         self.assertNotIn("st.number_input(", code)
         self.assertEqual(code.count("st.selectbox("), 1)  # mixed-act selection only
-        self.assertNotIn("st.checkbox(", code)
+        # Existing Word mode requires explicit source and replacement consent;
+        # Basic generation retains the one-click translation workflow.
+        self.assertNotIn("st.checkbox(", code[code.index("# The same full directive"):])
+        self.assertIn("toc_existing_confirm_",code)
+        self.assertIn("toc_existing_replace",code)
         self.assertNotIn("st.text_input(", code)
         self.assertIn("Krijo ToC në Word", code)
         self.assertIn("Shkarko ToC në Word", code)
