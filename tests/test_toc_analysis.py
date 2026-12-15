@@ -97,7 +97,8 @@ class TocAnalysisTests(unittest.TestCase):
         self.assertEqual(table.rows[3].cells[5].text,"F")
         self.assertEqual(table.rows[3].cells[4].text,"\n\n".join(e.text for e in evidence))
         self.assertEqual(table.rows[4].cells[5].text,"")
-        self.assertIn("verifikim",table.rows[4].cells[6].text)
+        self.assertEqual(table.rows[4].cells[6].text,"")
+        self.assertIn("Vlerësim i pjesshëm",table.rows[0].cells[2].text)
 
     def test_public_national_pdf_cover_image_and_shtojca(self):
         from reportlab.pdfgen import canvas
