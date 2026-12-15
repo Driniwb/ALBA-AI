@@ -249,7 +249,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
     evidence=st.session_state["toc_legal_evidence"]
     findings=st.session_state["toc_legal_results"]
     if not detailed:
-        identity=project_identity(prepared.units,evidence,scope,output_language,confirmed)
+        identity=project_identity(prepared.units,evidence,scope,output_language,confirmed,title=prepared.title)
         try:
             if "toc_national_languages" not in st.session_state:
                 st.session_state["toc_national_languages"]=evidence_languages(evidence)
