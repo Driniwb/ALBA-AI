@@ -4,7 +4,7 @@ import re
 import streamlit as st
 import importlib
 import toc_analysis
-if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 10:
+if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 11:
     toc_analysis = importlib.reload(toc_analysis)
 from toc_analysis import national_evidence, analyse_unit_structured, export_analysis, act_identity
 from toc_bilingual import evidence_languages, translate_selected, translate_labels
@@ -13,7 +13,7 @@ from toc_context import LegalTree
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 12
+UI_REVISION = 13
 
 def render_analysis_inputs():
     """Show national uploads before any EU import or translation can stop the page."""
@@ -262,7 +262,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             word=export_analysis(blank_word,prepared.units,findings,evidence,scope=scope,language=output_language,
                 display_texts=st.session_state.get("toc_national_display",{}),
                 display_labels=st.session_state.get("toc_national_labels",{}),
-                source_languages=st.session_state.get("toc_national_languages",{}))
+                source_languages=st.session_state.get("toc_national_languages",{}),strict_validation=True)
         except (ValueError,AssertionError):
             st.error("Eksporti u bllokua nga kontrolli i integritetit.")
             return
