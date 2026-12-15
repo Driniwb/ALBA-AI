@@ -4,9 +4,9 @@ import re
 import streamlit as st
 import importlib
 import toc_analysis
-if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 19:
+if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 20:
     toc_analysis = importlib.reload(toc_analysis)
-from toc_analysis import national_evidence, analyse_unit_structured, export_analysis, act_identity
+from toc_analysis import national_evidence, analyse_unit_structured, analyse_unit_draft, export_analysis, act_identity
 from toc_bilingual import evidence_languages, translate_selected, translate_labels
 from toc_retrieval import LegalIndex
 from toc_context import LegalTree
@@ -17,7 +17,7 @@ from toc_ai_fallback import session_transport, service_message
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 23
+UI_REVISION = 24
 
 def render_analysis_inputs(*,force=False):
     """Show national uploads before any EU import or translation can stop the page."""
@@ -120,12 +120,14 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             "Uploaded acts cover all relevant national legislation" if en else
             "Aktet e ngarkuara mbulojnë të gjithë legjislacionin relevant",
             key="toc_corpus_v4_"+input_key[:20])
+        detailed=st.checkbox("Detailed legal review" if en else "Kontroll juridik i thelluar",
+                             value=False,key="toc_detailed_"+input_key[:20])
         exhaustive=False
-        if confirmed:
+        if confirmed and detailed:
             exhaustive=st.checkbox("Full-corpus gap assessment (P/N)" if en else
                 "Shqyrtim i plotë për klasifikimet P/N",
                 value=False,key="toc_exhaustive_"+input_key[:20])
-    key=hashlib.sha256(repr((input_key,confirmed,exhaustive)).encode()).hexdigest()
+    key=hashlib.sha256(repr((input_key,confirmed,detailed,exhaustive)).encode()).hexdigest()
     if st.session_state.get("toc_legal_key")!=key:
         st.session_state["toc_legal_key"]=key
         st.session_state["toc_legal_results"]={}
@@ -312,12 +314,14 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             # checkpoint dictionary. Streamlit state remains on the main thread.
             def analyse_job(job):
                 u,context,context_complete,cache,audit,translated=job
-                return analyse_unit_structured(u,translated,
-                    evidence,account=account,token=token,scope=scope,
+                kwargs=dict(account=account,token=token,scope=scope,
                     corpus_confirmed=confirmed,language=output_language,eu_context=context,
                     retrieval_index=index,eu_act=prepared.title,context_complete=context_complete,
                     prepared_corpus=corpus,stage_cache=cache,audit=audit,post=metrics,
-                    article_map=article_map,exhaustive=exhaustive)
+                    article_map=article_map)
+                if detailed:
+                    return analyse_unit_structured(u,translated,evidence,exhaustive=exhaustive,**kwargs)
+                return analyse_unit_draft(u,translated,evidence,**kwargs)
             failed=False
             for result in run_batch(jobs,analyse_job,max_workers=1):
                 if result.error is not None:
@@ -376,7 +380,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             word=export_analysis(blank_word,prepared.units,findings,evidence,scope=scope,language=output_language,
                 display_texts=st.session_state.get("toc_national_display",{}),
                 display_labels=st.session_state.get("toc_national_labels",{}),
-                source_languages=st.session_state.get("toc_national_languages",{}),strict_validation=True,preserve_existing=preserve_existing,targeted_analysis=not exhaustive)
+                source_languages=st.session_state.get("toc_national_languages",{}),strict_validation=detailed,preserve_existing=preserve_existing,targeted_analysis=not exhaustive,preliminary_draft=not detailed)
         except (ValueError,AssertionError):
             st.error("Eksporti u bllokua nga kontrolli i integritetit.")
             return
@@ -384,7 +388,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             file_name="ALBA_Partial_ToC_Draft.docx" if pending else "ALBA_Full_ToC_Draft.docx",mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             key="toc_full_download")
 
-        if not pending and exhaustive and any(f.status in {"P","N"} for f in findings.values()):
+        if not pending and detailed and exhaustive and any(f.status in {"P","N"} for f in findings.values()):
             with st.expander("Legislative proposals" if en else "Propozime legjislative"):
                 from toc_drafting_ui import render_drafting
                 render_drafting(prepared,findings,evidence,st.session_state.get("toc_decision_audits",{}),
