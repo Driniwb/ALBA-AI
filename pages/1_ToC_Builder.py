@@ -13,6 +13,7 @@ from dataclasses import replace
 import streamlit as st
 
 from toc_workflow import prepare_toc, export_word, TocImportError
+from toc_existing import import_existing_toc
 from toc_instruments import identify_pdf_instruments, extract_pdf_instrument
 from privacy_guard import screen_upload
 from toc_bilingual import translate_reviewed, TRANSLATION_REVISION
@@ -39,10 +40,12 @@ output_choice = st.radio(
 )
 output_language = "sq" if output_choice == "Shqip" else "en"
 
+mode=st.radio("Mënyra e punës",["Basic ToC","Full ToC","Analyse Existing ToC"],horizontal=True,key="toc_work_mode")
+existing_mode=mode=="Analyse Existing ToC"
 source = st.file_uploader(
-    "Ngarko aktin e BE-së",
-    type=["pdf", "docx"],
-    key="toc_source_file",
+    "Ngarko tabelën ekzistuese ToC (Word)" if existing_mode else "Ngarko aktin e BE-së",
+    type=["docx"] if existing_mode else ["pdf", "docx"],
+    key="toc_existing_file" if existing_mode else "toc_source_file",
     help="Dokumenti duhet të jetë publik dhe të përmbajë tekst të lexueshëm.",
 )
 # Streamlit hot reload can retain an earlier helper module in sys.modules.
@@ -51,7 +54,7 @@ def _load_analysis_ui():
     module = importlib.import_module("toc_analysis_ui")
     def compatible(value):
         return (
-            getattr(value, "UI_REVISION", 0) >= 17
+            getattr(value, "UI_REVISION", 0) >= 18
             and callable(getattr(value, "render_analysis_inputs", None))
             and callable(getattr(value, "render_analysis", None))
             and {"scope", "files"}.issubset(
@@ -75,8 +78,8 @@ except (ImportError, AttributeError, TypeError, ValueError):
         "Moduli Full ToC nuk u ngarkua. ToC bazë mbetet funksionale. "
         "Rihap aplikacionin pas përditësimit."
     )
-if analysis_ui is not None:
-    analysis_scope, national_files = analysis_ui.render_analysis_inputs()
+if analysis_ui is not None and mode!="Basic ToC":
+    analysis_scope, national_files = analysis_ui.render_analysis_inputs(force=True)
 
 def render_optional_analysis(prepared, word, translations, output_language):
     if analysis_ui is None or analysis_scope is None:
@@ -86,6 +89,35 @@ def render_optional_analysis(prepared, word, translations, output_language):
         scope=analysis_scope, files=national_files,
     )
 if source is None:
+    st.stop()
+
+
+if existing_mode:
+    if analysis_ui is None:
+        st.stop()
+    replace_existing=st.checkbox("Zëvendëso vlerësimet ekzistuese në kolonat 3–7 (nëse ka).",
+                                  key="toc_existing_replace")
+    data=source.getvalue()
+    key=hashlib.sha256(data).hexdigest()
+    identity=(key,source.name,output_language,replace_existing)
+    try:
+        if st.session_state.get("toc_existing_identity")!=identity:
+            st.session_state["toc_existing_prepared"]=import_existing_toc(source.name,data,output_language,allow_replace=replace_existing)
+            st.session_state["toc_existing_identity"]=identity
+        prepared=st.session_state["toc_existing_prepared"]
+    except ValueError as exc:
+        # The importer returns only fixed public diagnostics and row numbers.
+        st.error(str(exc))
+        st.stop()
+    st.write(f"**{prepared.title}** · {len(prepared.units)} njësi operative")
+    st.caption("Kolonat 1–2 ruhen pa ripërkthim. Analiza përdor tekstin e tabelës së ngarkuar; origjinali dhe përkthimi nuk verifikohen automatikisht.")
+    confirmed_source=st.checkbox("Konfirmoj se tabela përmban tekstin dhe versionin e aktit të BE-së që dua të analizoj.",
+                                key="toc_existing_confirm_"+key[:20])
+    if confirmed_source:
+        analysis_ui.render_analysis(prepared,data,{},output_language,scope=analysis_scope,
+                                   files=national_files,preserve_existing=True)
+    else:
+        st.session_state["toc_legal_running"]=False
     st.stop()
 
 # The same full directive is reused across automatic translation reruns.
