@@ -38,7 +38,7 @@ class TranslationChecks(unittest.TestCase):
         doc = Document(BytesIO(source))
         self.assertEqual(len(doc.tables[0].columns), 7)
         self.assertIn(
-            "Shkalla e përputhshmërisë: [për vlerësim juridik]",
+            "Legjislacioni kombëtar",
             doc.tables[0].rows[0].cells[2].text,
         )
         out = create_toc_using_template(
