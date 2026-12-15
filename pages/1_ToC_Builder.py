@@ -18,7 +18,7 @@ from privacy_guard import screen_upload
 from toc_bilingual import translate_reviewed, TRANSLATION_REVISION
 from toc_context import LegalTree
 from toc_performance import RequestMetrics
-from toc_ai_fallback import session_transport, service_message
+from toc_ai_fallback import session_transport, service_message, provider_caption
 from toc_builder import Provision
 from toc_quality import TocQualityError
 from privacy_guard import BLOCK_NOTICE, scan_text_fields
@@ -257,6 +257,7 @@ if st.session_state.get("toc_single_source_id") != selected_translation:
     st.session_state["toc_translation_tree"]=LegalTree(prepared.units)
     st.session_state["toc_eu_translation_metrics"]=RequestMetrics(post=session_transport(st.session_state,st.secrets))
 
+st.caption(provider_caption(session_transport(st.session_state,st.secrets),output_language))
 translations = st.session_state["toc_single_translations"]
 pending = [unit for unit in prepared.units if not translations.get(unit.reference, "").strip()]
 done = len(prepared.units) - len(pending)
