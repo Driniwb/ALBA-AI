@@ -63,18 +63,19 @@ def picture_fingerprints(cell):
         fingerprints.append(tuple(images))
     return fingerprints
 
-def require_word_integrity(word,blank_word,units,expected,display_ref):
+def require_word_integrity(word,blank_word,units,expected,display_ref,*,row_indices=None):
     """Check every data cell plus original EU inline picture count."""
     doc=Document(BytesIO(word))
     base=Document(BytesIO(blank_word))
     if len(doc.tables)!=len(base.tables) or not doc.tables:
         raise ValueError("Unexpected ToC table count.")
     t=doc.tables[0];b=base.tables[0]
-    if len(t.columns)!=7 or len(t.rows)!=len(units)+3 or len(b.rows)!=len(t.rows):
+    indices=list(range(3,len(t.rows))) if row_indices is None else list(row_indices)
+    if len(t.columns)!=7 or len(indices)!=len(units) or len(b.rows)!=len(t.rows) or indices!=sorted(set(indices)) or any(i<3 or i>=len(t.rows) for i in indices):
         raise ValueError("Unexpected ToC table dimensions.")
     if len(expected)!=len(units):
         raise ValueError("Incomplete export expectation.")
-    for i,u in enumerate(units,3):
+    for k,(i,u) in enumerate(zip(indices,units)):
         row=t.rows[i]
         if len(row.cells)!=7 or row.cells[0].text!=display_ref(u.reference):
             raise AssertionError("EU reference changed during export.")
@@ -82,7 +83,7 @@ def require_word_integrity(word,blank_word,units,expected,display_ref):
             raise AssertionError("EU display text changed during Full ToC export.")
         if picture_fingerprints(row.cells[1])!=picture_fingerprints(b.rows[i].cells[1]):
             raise AssertionError("EU technical figures changed during export.")
-        if [row.cells[j].text for j in range(2,7)]!=expected[i-3]:
+        if [row.cells[j].text for j in range(2,7)]!=expected[k]:
             raise AssertionError("National text, reference or classification changed during export.")
 
 def validation_summary(units,findings):
