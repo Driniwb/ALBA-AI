@@ -637,7 +637,10 @@ def export_analysis(blank_word,units,findings,evidence,*,scope,language,
             version=" (draft)" if language=="en" else " (projektakt)"
         elif act.endswith("[Tekst i integruar i propozuar]"):
             version=" (proposed consolidated text)" if language=="en" else " (tekst i integruar i propozuar)"
-        labels.append(act_codes[key]+". "+(display_labels[key] if bilingual else full)+version)
+        label=display_labels[key] if bilingual else full
+        if label!=full:
+            label+=" ("+full+")"
+        labels.append(act_codes[key]+". "+label+version)
     heading=("Legjislacioni kombëtar" if language=="sq" else "National legislation")
     legend=("F – Plotësisht e harmonizuar\nP – Pjesërisht e harmonizuar\nN – Pa harmonizuar\nN/A – Jo e aplikueshme për përafrim" if language=="sq" else "F – Fully aligned\nP – Partially aligned\nN – Not aligned\nN/A – Not applicable for approximation")
     incomplete=len(findings)<len(units) or any(not f.status for f in findings.values())
