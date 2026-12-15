@@ -5,6 +5,8 @@ They are not a substitute for an expert legal review.
 """
 from io import BytesIO
 from collections import Counter
+import hashlib
+from docx.oxml.ns import qn
 from docx import Document
 from toc_legal_rules import derive_decision
 
@@ -48,6 +50,19 @@ def require_findings(units,findings,evidence,*,language,strict=False):
                 if derived.status!=f.status or set(derived.ids)!=set(f.ids):
                     raise ValueError("Row status does not match the audited legal outcomes.")
 
+def picture_fingerprints(cell):
+    """Compare actual embedded image bytes in drawing order, not relationship IDs."""
+    fingerprints=[]
+    for drawing in cell._tc.xpath(".//w:drawing"):
+        images=[]
+        for blip in drawing.xpath(".//a:blip"):
+            rid=blip.get(qn("r:embed"))
+            if not rid or rid not in cell.part.related_parts:
+                raise ValueError("A technical figure is not embedded.")
+            images.append(hashlib.sha256(cell.part.related_parts[rid].blob).hexdigest())
+        fingerprints.append(tuple(images))
+    return fingerprints
+
 def require_word_integrity(word,blank_word,units,expected,display_ref):
     """Check every data cell plus original EU inline picture count."""
     doc=Document(BytesIO(word))
@@ -65,7 +80,7 @@ def require_word_integrity(word,blank_word,units,expected,display_ref):
             raise AssertionError("EU reference changed during export.")
         if row.cells[1].text!=b.rows[i].cells[1].text:
             raise AssertionError("EU display text changed during Full ToC export.")
-        if len(row.cells[1]._tc.xpath(".//w:drawing"))!=len(b.rows[i].cells[1]._tc.xpath(".//w:drawing")):
+        if picture_fingerprints(row.cells[1])!=picture_fingerprints(b.rows[i].cells[1]):
             raise AssertionError("EU technical figures changed during export.")
         if [row.cells[j].text for j in range(2,7)]!=expected[i-3]:
             raise AssertionError("National text, reference or classification changed during export.")
