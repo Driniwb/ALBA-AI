@@ -149,10 +149,11 @@ class GeminiPacer:
     def request(self,send):
         with self._lock:
             if self._last is not None:
-                remaining=5.2-(self._clock()-self._last)
+                deadline=self._last+5.2
+                remaining=deadline-self._clock()
                 while remaining>0:
                     self._sleep(remaining)
-                    remaining=5.2-(self._clock()-self._last)
+                    remaining=deadline-self._clock()
             self._last=self._clock()
             return send()
 
