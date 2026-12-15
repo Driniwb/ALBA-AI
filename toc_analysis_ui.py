@@ -4,7 +4,7 @@ import re
 import streamlit as st
 import importlib
 import toc_analysis
-if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 18:
+if getattr(toc_analysis, "ANALYSIS_REVISION", 0) < 19:
     toc_analysis = importlib.reload(toc_analysis)
 from toc_analysis import national_evidence, analyse_unit_structured, export_analysis, act_identity
 from toc_bilingual import evidence_languages, translate_selected, translate_labels
@@ -17,7 +17,7 @@ from toc_ai_fallback import session_transport, service_message
 from privacy_guard import screen_upload, scan_text_fields, upload_block_message
 from toc_builder import extract_document
 
-UI_REVISION = 22
+UI_REVISION = 23
 
 def render_analysis_inputs(*,force=False):
     """Show national uploads before any EU import or translation can stop the page."""
@@ -129,6 +129,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
     if st.session_state.get("toc_legal_key")!=key:
         st.session_state["toc_legal_key"]=key
         st.session_state["toc_legal_results"]={}
+        st.session_state["toc_technical_streak"]=0
         st.session_state["toc_legal_running"]=False
         st.session_state["toc_legal_error"]=False
         st.session_state["toc_legal_authorized"]=False
@@ -143,6 +144,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
             return
         st.session_state["toc_legal_authorized"]=True
         st.session_state["toc_legal_running"]=True
+        st.session_state["toc_technical_streak"]=0
         st.session_state["toc_legal_error"]=False
         st.rerun()
 
@@ -250,6 +252,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                     st.session_state.get("toc_decision_audits",{}).pop(ref,None)
                     st.session_state.get("toc_assessed_rows",{}).pop(ref,None)
                 st.session_state["toc_legal_running"]=True
+                st.session_state["toc_technical_streak"]=0
                 st.session_state["toc_legal_error"]=False
                 st.session_state.pop("toc_ai_last_error",None)
                 st.rerun()
@@ -261,6 +264,7 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
         if st.button(create_label if not findings else ("Resume analysis" if en else "Vazhdo analizën"),
                      key="toc_start_analysis",type="primary"):
             st.session_state["toc_legal_running"]=True
+            st.session_state["toc_technical_streak"]=0
             st.session_state["toc_legal_error"]=False
             st.rerun()
     if pending and st.session_state["toc_legal_running"]:
@@ -338,10 +342,22 @@ def render_analysis(prepared, blank_word, translations, output_language, *, scop
                     continue
                 findings[u.reference]=finding
                 assessed.pop(u.reference,None)
-            recent=[u.reference for u in prepared.units if u.reference in findings][-2:]
-            if len(recent)==2 and all(audits.get(ref,{}).get("technical_retry") for ref in recent):
-                failed=True
-                st.session_state["toc_ai_last_error"]=("Two consecutive technical failures. Check diagnostics before retrying." if en else "Dy rreshta radhazi nuk kaluan kontrollin teknik. Kontrollo diagnostikën përpara riprovimit.")
+            # Isolated technical failures are retryable and do not stop
+            # the rest of the table. A finite per-run circuit breaker avoids
+            # consuming the entire quota during systematic failures.
+            completed=[u.reference for u in batch if u.reference in findings]
+            if completed:
+                streak=st.session_state.get("toc_technical_streak",0)
+                for ref in completed:
+                    streak=streak+1 if audits.get(ref,{}).get("technical_retry") else 0
+                st.session_state["toc_technical_streak"]=streak
+                if streak>=5 and not failed:
+                    failed=True
+                    a=audits.get(completed[-1],{})
+                    detail=a.get("validation_error","response validation failed")
+                    st.session_state["toc_ai_last_error"]=(
+                        f"Repeated technical failure ({completed[-1]}: {detail})." if en else
+                        f"Gabim teknik i përsëritur ({completed[-1]}: {detail}).")
             if failed:
                 st.session_state["toc_legal_running"]=False
                 st.session_state["toc_legal_error"]=True
